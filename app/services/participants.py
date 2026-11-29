@@ -15,6 +15,10 @@ from app.models import (
     ReviewType,
     User,
 )
+from app.services import assignments, cycles, snapshot
+
+PARTICIPANT_NOT_FOUND = "PARTICIPANT_NOT_FOUND"
+
 
 PARTICIPANT_NOT_FOUND = "PARTICIPANT_NOT_FOUND"
 USER_NOT_FOUND = "USER_NOT_FOUND"
@@ -55,6 +59,7 @@ class RefreshResult:
     manager: Change | None
     created_ids: list[int]
     removed_ids: list[int]
+
 
 def _query(cycle_id: int):
     """One row per participant. Ids are the snapshot values. Names are the current ones."""
@@ -202,6 +207,7 @@ def add_participant(
     db.commit()
     return get_participant(db, cycle_id, user_id, actor_id)
 
+
 # ---------------------------------------------------------------- refresh
 
 
@@ -221,9 +227,7 @@ def refresh_participant(
     cycle = cycles.lock_cycle(db, cycle_id)
     cycles.require_open(cycle)
 
-    participant = db.get(
-        CycleParticipant, (cycle_id, user_id), populate_existing=True
-    )
+    participant = db.get(CycleParticipant, (cycle_id, user_id), populate_existing=True)
     if participant is None:
         raise AppError(404, PARTICIPANT_NOT_FOUND, "Participant not found.")
 
