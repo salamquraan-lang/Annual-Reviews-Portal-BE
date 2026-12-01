@@ -1,5 +1,6 @@
 import enum
 from datetime import UTC, date, datetime
+from decimal import Decimal
 
 from sqlalchemy import (
     CHAR,
@@ -13,6 +14,7 @@ from sqlalchemy import (
     ForeignKeyConstraint,
     Index,
     Integer,
+    Numeric,
     SmallInteger,
     String,
     Text,
@@ -514,3 +516,183 @@ class Answer(Base):
     updated_at: Mapped[datetime] = mapped_column(
         Timestamp, default=utcnow, onupdate=utcnow
     )
+
+
+# ------------------------------------------------------ scoring and rewards (clusters 9, 10)
+
+
+class ScoreGroup(enum.StrEnum):
+    """S4: a participant is in the managers group if another participant lists them as manager."""
+
+    without_reports = "without_reports"
+    managers = "managers"
+
+
+class ProposalStatus(enum.StrEnum):
+    proposed = "proposed"
+    approved = "approved"
+    rejected = "rejected"
+
+
+def _enum(cls: type[enum.Enum], name: str) -> Enum:
+    return Enum(cls, name=name, values_callable=lambda e: [m.value for m in e])
+
+
+# A score from 1.00 to 5.00 and a percentage, both with 2 decimals.
+Score = Numeric(3, 2)
+Percent = Numeric(5, 2)
+
+
+class ScoreWeight(Base):
+    """How much one review type counts for one group of a cycle (S7).
+
+    A cycle without rows uses the PDF defaults (S8).
+    """
+
+    __tablename__ = "score_weights"
+    __table_args__ = (CheckConstraint("weight >= 0 AND weight <= 100", name="score_weights_weight_check"),)
+
+    cycle_id: Mapped[int] = mapped_column(
+        ForeignKey("cycles.id", name="score_weights_cycle_id_fkey", ondelete="CASCADE", onupdate="CASCADE"),
+        primary_key=True,
+    )
+    score_group: Mapped[ScoreGroup] = mapped_column(_enum(ScoreGroup, "score_group"), primary_key=True)
+    review_type: Mapped[ReviewType] = mapped_column(_enum(ReviewType, "review_type"), primary_key=True)
+    weight: Mapped[int] = mapped_column(SmallInteger)
+
+
+class Result(Base):
+    """The result of one participant in one cycle (SCR-3).
+
+    The final score is the adjusted score when HR adjusted it (S10), otherwise the calculated one.
+    """
+
+    __tablename__ = "results"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["cycle_id", "user_id"],
+            ["cycle_participants.cycle_id", "cycle_participants.user_id"],
+            name="results_participant_fkey",
+            ondelete="CASCADE",
+            onupdate="CASCADE",
+        ),
+        CheckConstraint("calculated_score >= 1 AND calculated_score <= 5", name="results_calculated_score_check"),
+        CheckConstraint(
+            "adjusted_score IS NULL OR (adjusted_score >= 1 AND adjusted_score <= 5)",
+            name="results_adjusted_score_check",
+        ),
+        CheckConstraint(
+            "review_types_included >= 1 AND review_types_included <= 4", name="results_types_included_check"
+        ),
+        CheckConstraint(
+            "(adjusted_score IS NULL AND adjustment_reason IS NULL AND adjusted_by IS NULL AND adjusted_at IS NULL)"
+            " OR (adjusted_score IS NOT NULL AND adjustment_reason IS NOT NULL"
+            " AND adjusted_by IS NOT NULL AND adjusted_at IS NOT NULL)",
+            name="results_adjustment_check",
+        ),
+        Index("results_adjusted_by_idx", "adjusted_by"),
+    )
+
+    cycle_id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    user_id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    score_group: Mapped[ScoreGroup] = mapped_column(_enum(ScoreGroup, "score_group"))
+    calculated_score: Mapped[Decimal] = mapped_column(Score)
+    review_types_included: Mapped[int] = mapped_column(SmallInteger)
+    adjusted_score: Mapped[Decimal | None] = mapped_column(Score)
+    adjustment_reason: Mapped[str | None] = mapped_column(String(500))
+    adjusted_by: Mapped[int | None] = mapped_column(
+        ForeignKey("users.id", name="results_adjusted_by_fkey", ondelete="RESTRICT", onupdate="RESTRICT")
+    )
+    adjusted_at: Mapped[datetime | None] = mapped_column(Timestamp)
+    calculated_at: Mapped[datetime] = mapped_column(Timestamp, default=utcnow)
+
+    @property
+    def final_score(self) -> Decimal:
+        return self.calculated_score if self.adjusted_score is None else self.adjusted_score
+
+
+class RewardRule(Base):
+    """A reward band (RW1): from min_score (included) to max_score (excluded, except 5.00)."""
+
+    __tablename__ = "reward_rules"
+    __table_args__ = (
+        CheckConstraint(
+            "min_score >= 1 AND max_score <= 5 AND min_score < max_score", name="reward_rules_range_check"
+        ),
+        CheckConstraint("raise_pct >= 0 AND bonus_pct >= 0", name="reward_rules_percent_check"),
+        Index("reward_rules_cycle_id_idx", "cycle_id", "min_score"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    cycle_id: Mapped[int] = mapped_column(
+        ForeignKey("cycles.id", name="reward_rules_cycle_id_fkey", ondelete="CASCADE", onupdate="CASCADE")
+    )
+    min_score: Mapped[Decimal] = mapped_column(Score)
+    max_score: Mapped[Decimal] = mapped_column(Score)
+    raise_pct: Mapped[Decimal] = mapped_column(Percent)
+    bonus_pct: Mapped[Decimal] = mapped_column(Percent)
+    created_at: Mapped[datetime] = mapped_column(Timestamp, default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(Timestamp, default=utcnow, onupdate=utcnow)
+
+
+class RewardProposal(Base):
+    """One suggested raise and bonus for one person in one finalized cycle (RW4)."""
+
+    __tablename__ = "reward_proposals"
+    __table_args__ = (
+        UniqueConstraint("cycle_id", "user_id", name="reward_proposals_cycle_id_user_id_key"),
+        ForeignKeyConstraint(
+            ["cycle_id", "user_id"],
+            ["results.cycle_id", "results.user_id"],
+            name="reward_proposals_result_fkey",
+            ondelete="RESTRICT",
+            onupdate="CASCADE",
+        ),
+        CheckConstraint(
+            "raise_pct >= 0 AND bonus_pct >= 0 AND band_raise_pct >= 0 AND band_bonus_pct >= 0",
+            name="reward_proposals_percent_check",
+        ),
+        CheckConstraint("score >= 1 AND score <= 5", name="reward_proposals_score_check"),
+        CheckConstraint(
+            "(status = 'proposed' AND decided_by IS NULL AND decided_at IS NULL)"
+            " OR (status <> 'proposed' AND decided_by IS NOT NULL AND decided_at IS NOT NULL)",
+            name="reward_proposals_decision_check",
+        ),
+        Index("reward_proposals_reward_rule_id_idx", "reward_rule_id"),
+        Index("reward_proposals_decided_by_idx", "decided_by"),
+        Index("reward_proposals_adjusted_by_idx", "adjusted_by"),
+        Index("reward_proposals_status_idx", "cycle_id", "status"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    cycle_id: Mapped[int] = mapped_column(Integer)
+    user_id: Mapped[int] = mapped_column(Integer)
+    reward_rule_id: Mapped[int] = mapped_column(
+        ForeignKey(
+            "reward_rules.id", name="reward_proposals_reward_rule_id_fkey", ondelete="RESTRICT", onupdate="CASCADE"
+        )
+    )
+    # The score the band was chosen by: the adjusted one when there is one (RW4).
+    score: Mapped[Decimal] = mapped_column(Score)
+    # The band's values when the proposal was made, and the current values (RWD-7).
+    band_raise_pct: Mapped[Decimal] = mapped_column(Percent)
+    band_bonus_pct: Mapped[Decimal] = mapped_column(Percent)
+    raise_pct: Mapped[Decimal] = mapped_column(Percent)
+    bonus_pct: Mapped[Decimal] = mapped_column(Percent)
+    status: Mapped[ProposalStatus] = mapped_column(
+        _enum(ProposalStatus, "proposal_status"),
+        default=ProposalStatus.proposed,
+        server_default=ProposalStatus.proposed.value,
+    )
+    decided_by: Mapped[int | None] = mapped_column(
+        ForeignKey("users.id", name="reward_proposals_decided_by_fkey", ondelete="RESTRICT", onupdate="RESTRICT")
+    )
+    decided_at: Mapped[datetime | None] = mapped_column(Timestamp)
+    # The reason of the last adjustment or reversal (RW6, RW8).
+    reason: Mapped[str | None] = mapped_column(String(500))
+    adjusted_by: Mapped[int | None] = mapped_column(
+        ForeignKey("users.id", name="reward_proposals_adjusted_by_fkey", ondelete="RESTRICT", onupdate="RESTRICT")
+    )
+    adjusted_at: Mapped[datetime | None] = mapped_column(Timestamp)
+    created_at: Mapped[datetime] = mapped_column(Timestamp, default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(Timestamp, default=utcnow, onupdate=utcnow)
