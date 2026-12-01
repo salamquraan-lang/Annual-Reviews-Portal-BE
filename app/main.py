@@ -17,6 +17,8 @@ from app.routers import (
     participants,
     peers,
     question_bank,
+    rewards,
+    scoring,
     templates,
     users,
 )
@@ -62,6 +64,9 @@ def create_app(mailer: Mailer | None = None) -> FastAPI:
     app.include_router(assignments.router)
     app.include_router(my_work.router)
     app.include_router(peers.router)
+    app.include_router(scoring.admin_router)
+    app.include_router(scoring.personal_router)
+    app.include_router(rewards.router)
     return app
 
 
