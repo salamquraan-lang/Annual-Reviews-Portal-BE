@@ -1,4 +1,5 @@
 from dataclasses import dataclass, field
+from datetime import datetime
 from typing import TypedDict
 
 from sqlalchemy import Select, delete, func, select
@@ -480,11 +481,21 @@ def delete_question(db: Session, actor_id: int, question_id: int) -> None:
     db.commit()
 
 
+def _now_ms() -> datetime:
+    """The current UTC time cut to milliseconds, the precision the column stores.
+
+    MySQL rounds DATETIME(3) values. Cutting first means the value in memory, which the response
+    shows, is the same as the stored one that later responses show.
+    """
+    now = utcnow()
+    return now.replace(microsecond=now.microsecond // 1000 * 1000)
+
+
 def archive_question(db: Session, actor_id: int, question_id: int) -> QuestionDetail:
     """QB-12. Archiving is not an edit, so it works even when an opened cycle uses the question (Q11)."""
     question = _lock_question(db, question_id)
     if question.archived_at is None:
-        question.archived_at = utcnow()
+        question.archived_at = _now_ms()
         db.flush()
         _audit(db, actor_id, "archive", "questions", question.id)
         db.commit()
@@ -548,7 +559,7 @@ def archive_unused_questions(db: Session, cycle: Cycle, actor_id: int) -> list[i
         for question_id, question in sorted(locked.items())
         if question.archived_at is None and question_id not in needed_now
     ]
-    now = utcnow()
+    now = _now_ms()
     for question in questions:
         question.archived_at = now
         # Q8: one audit row per question, under the admin who opened the cycle.
