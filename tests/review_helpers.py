@@ -12,6 +12,7 @@ import pytest
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app import clock
 from app.models import (
     Answer,
     Assignment,
@@ -203,3 +204,46 @@ def make_review(db: Session, make_user, make_department):
         )
 
     return factory
+
+
+@pytest.fixture(autouse=True)
+def today(monkeypatch):
+    """Fix the day, so no test depends on the date it runs. The test can move it."""
+
+    def set_today(value: date) -> None:
+        monkeypatch.setattr(clock, "today", lambda: value)
+
+    set_today(date(2026, 6, 15))
+    return set_today
+
+
+def answer_item(
+    question: Question, rating: int | None = None, comment: str | None = None
+) -> dict:
+    """One item of the body of a save."""
+    return {"questionId": question.id, "rating": rating, "comment": comment}
+
+
+def saved_answers(
+    db: Session, review: Review
+) -> dict[int, tuple[int | None, str | None]]:
+    """What is stored for the review: question id -> (rating, comment).
+
+    It reads plain columns, so the test session's own cache cannot hide a change made by a
+    request.
+    """
+    rows = db.execute(
+        select(Answer.question_id, Answer.rating, Answer.comment).where(
+            Answer.assignment_id == review.id
+        )
+    ).all()
+    return {row.question_id: (row.rating, row.comment) for row in rows}
+
+
+def stored_assignment(db: Session, review: Review):
+    """The stored status and submitted_at of the review, as plain columns."""
+    return db.execute(
+        select(Assignment.status, Assignment.submitted_at).where(
+            Assignment.id == review.id
+        )
+    ).one()
