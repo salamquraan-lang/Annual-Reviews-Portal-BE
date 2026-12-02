@@ -193,7 +193,7 @@ def list_cycles(
     *,
     status: CycleStatus | None = None,
     year: int | None = None,
-    type: CycleType | None = None,  # noqa: A002
+    type: CycleType | None = None,
     page: int = 1,
     page_size: int = 20,
 ) -> CyclePage:

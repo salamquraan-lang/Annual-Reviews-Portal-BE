@@ -53,12 +53,12 @@ from datetime import date, datetime
 from pathlib import Path
 
 import bcrypt
-from alembic import command
 from alembic.config import Config
 from fastapi.testclient import TestClient
 from sqlalchemy import update
 from sqlalchemy.orm import Session
 
+from alembic import command
 from app.database import Base, SessionLocal, engine
 from app.mailer import Mail
 from app.main import create_app
