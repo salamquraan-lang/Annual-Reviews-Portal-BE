@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 
 from app.errors import AppError, bad_request
 from app.models import Cycle, CycleStatus, CycleType, utcnow
-from app.services import snapshot
+from app.services import question_bank, snapshot, templates
 
 # Error codes. Message text lives next to the line that raises it.
 NOT_FOUND = "CYCLE_NOT_FOUND"
@@ -290,7 +290,7 @@ def copy_cycle(db: Session, actor_id: int, source_id: int, data: NewCycle) -> Cy
     )
     db.add(cycle)
     _flush(db)
-    _copy_contents(db, source, cycle)
+    _copy_contents(db, actor_id, source, cycle)
     _audit(db, actor_id, "create", cycle.id, _plain(asdict(data)) | {"copied_from_id": source.id})
     db.commit()
     return cycle
@@ -371,7 +371,7 @@ def open_cycle(db: Session, actor_id: int, cycle_id: int) -> Cycle:
     cycle.status = CycleStatus.open
     _flush(db)
     _take_snapshot_and_assign(db, cycle)
-    _archive_unused_questions(db, cycle)
+    _archive_unused_questions(db, actor_id, cycle)
     _audit(db, actor_id, "open", cycle.id)
     db.commit()
     return cycle
@@ -435,40 +435,36 @@ def _audit(db: Session, actor_id: int, action: str, cycle_id: int, details: dict
 
 
 def _create_default_templates(db: Session, cycle: Cycle) -> None:
-    # TODO(T9, S8): create the cycle's four empty templates (self, manager, peer, upward)
-    # and its default score weights. Needs clusters 6 and 9.
-    return None
+    # T9: the cycle's four empty templates (self, manager, peer, upward).
+    # TODO(S8): the default score weights. Needs cluster 9.
+    templates.create_default_templates(db, cycle)
 
 
-def _copy_contents(db: Session, source: Cycle, cycle: Cycle) -> None:
-    # TODO(CYC-2, S8): copy the source's four templates with their questions, order and weights,
-    # its reward rules and its score weights into the new cycle. Participants are not copied.
-    # Needs clusters 6, 9 and 10.
-    return None
+def _copy_contents(db: Session, actor_id: int, source: Cycle, cycle: Cycle) -> None:
+    # CYC-2, T9: the source's four templates with their questions, order and weights.
+    templates.copy_cycle_templates(db, actor_id, source, cycle)
+    # TODO(CYC-2, S8): copy the source's reward rules and score weights as well.
+    # Participants are not copied. Needs clusters 9 and 10.
 
 
 def _delete_templates(db: Session, cycle: Cycle) -> None:
-    # TODO(CYC-8): delete the draft cycle's templates and their question links.
-    # A foreign key with ON DELETE CASCADE can do this instead. Needs cluster 6.
-    return None
+    # CYC-8: delete the draft cycle's templates and their question links.
+    templates.delete_cycle_templates(db, cycle)
 
 
 def _template_problems(db: Session, cycle: Cycle) -> list[Problem]:
-    # TODO(C3, T6, R7): return one Problem for each of these that fails: a template is missing,
-    # a template has no question, a template has no rating question, the weights of a group do
-    # not add up to 100. Until then a cycle with no questions can be opened.
-    # Needs clusters 6 and 9.
-    return []
+    # C3, T6: a template is missing, has no question, or has no rating question.
+    # TODO(R7): the weights of a group must add up to 100. Needs cluster 9.
+    return [Problem(problem.code, problem.message) for problem in templates.readiness_problems(db, cycle)]
 
 
 def _take_snapshot_and_assign(db: Session, cycle: Cycle) -> None:
     snapshot.take_snapshot(db, cycle)
 
 
-def _archive_unused_questions(db: Session, cycle: Cycle) -> None:
-    # TODO(Q12, Q8, QB-14): archive the questions that no template of the last 3 opened cycles
-    # uses, with one audit row per question. Needs cluster 5.
-    return None
+def _archive_unused_questions(db: Session, actor_id: int, cycle: Cycle) -> None:
+    # Q12, Q8, QB-14: archive the questions that no template of the last 3 opened cycles uses.
+    question_bank.archive_unused_questions(db, cycle, actor_id)
 
 
 def _calculate_scores(db: Session, cycle: Cycle) -> None:
@@ -496,11 +492,6 @@ def _create_reward_proposals(db: Session, cycle: Cycle) -> list[FinalizeWarning]
 
 # Hooks that are still stubs, and the cluster each one waits for:
 #   _audit                      C12            audit log
-#   _create_default_templates   T9, S8         clusters 6 and 9
-#   _copy_contents              CYC-2, S8      clusters 6, 9 and 10
-#   _delete_templates           CYC-8          cluster 6
-#   _template_problems          C3, T6, R7     clusters 6 and 9
-#   _archive_unused_questions   Q12, Q8        cluster 5
 #   _calculate_scores           SCR-3, S6      cluster 9
 #   _discard_results            C8             cluster 9
 #   _reward_band_problems       RW2            cluster 10
