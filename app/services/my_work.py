@@ -119,6 +119,7 @@ class TeamMember:
     user_id: int
     name: str
     is_active: bool
+    self_assignment_id: int
     self_status: AssignmentStatus
     # The review the caller writes about this person.
     manager_review: ManagerReview
@@ -195,10 +196,8 @@ def _members(
             ),
         )
     ).all()
-    self_status = {
-        row.reviewee_id: row.status
-        for row in reviews
-        if row.review_type == ReviewType.self_
+    self_review = {
+        row.reviewee_id: row for row in reviews if row.review_type == ReviewType.self_
     }
     manager_review = {
         row.reviewee_id: ManagerReview(row.id, row.status, row.submitted_at)
@@ -235,7 +234,8 @@ def _members(
             user_id=report.id,
             name=report.name,
             is_active=report.is_active,
-            self_status=self_status[report.id],
+            self_assignment_id=self_review[report.id].id,
+            self_status=self_review[report.id].status,
             manager_review=manager_review[report.id],
             peers=peers[report.id],
         )

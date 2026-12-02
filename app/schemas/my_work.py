@@ -71,6 +71,8 @@ class TeamMemberOut(BaseModel):
     model_config = ConfigDict(populate_by_name=True)
 
     user: UserState
+    # The id of this person's own review, so a manager can open it (REV-5).
+    self_assignment_id: int = Field(serialization_alias="selfAssignmentId")
     self_status: AssignmentStatus = Field(serialization_alias="selfStatus")
     manager: TeamManagerReview
     peers: PeerCounts
@@ -84,6 +86,8 @@ class TeamMemberDetail(BaseModel):
     model_config = ConfigDict(populate_by_name=True)
 
     user: UserState
+    # The id of this person's own review, so a manager can open it (REV-5).
+    self_assignment_id: int = Field(serialization_alias="selfAssignmentId")
     self_status: AssignmentStatus = Field(serialization_alias="selfStatus")
     manager: TeamManagerReview
     peers: PeerCountsWithItems

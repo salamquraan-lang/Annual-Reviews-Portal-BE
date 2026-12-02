@@ -45,6 +45,7 @@ def _user_state(member: my_work.TeamMember) -> UserState:
 def _member_out(member: my_work.TeamMember) -> TeamMemberOut:
     return TeamMemberOut(
         user=_user_state(member),
+        self_assignment_id=member.self_assignment_id,
         self_status=member.self_status,
         manager=_manager_review(member),
         peers=PeerCounts(chosen=member.peers_chosen, submitted=member.peers_submitted),
@@ -54,6 +55,7 @@ def _member_out(member: my_work.TeamMember) -> TeamMemberOut:
 def _member_detail(member: my_work.TeamMember) -> TeamMemberDetail:
     return TeamMemberDetail(
         user=_user_state(member),
+        self_assignment_id=member.self_assignment_id,
         self_status=member.self_status,
         manager=_manager_review(member),
         peers=PeerCountsWithItems(
