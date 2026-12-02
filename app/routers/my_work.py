@@ -1,7 +1,7 @@
 # app/routers/my_work.py
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Path
+from fastapi import APIRouter, Depends, Path, Query
 
 from app.dependencies import CurrentUser, DbSession, require_auth
 from app.schemas.my_work import (
@@ -25,6 +25,8 @@ router = APIRouter(prefix="/api", dependencies=[Depends(require_auth())])
 
 CycleId = Annotated[int, Path(ge=1, le=MAX_ID)]
 UserId = Annotated[int, Path(ge=1, le=MAX_ID)]
+# The query name is cycleId. The Python name is ours.
+CycleIdQuery = Annotated[int | None, Query(alias="cycleId", ge=1, le=MAX_ID)]
 
 
 def _manager_review(member: my_work.TeamMember) -> TeamManagerReview:
@@ -70,11 +72,16 @@ def _member_detail(member: my_work.TeamMember) -> TeamMemberDetail:
 
 
 @router.get("/users/me/assignments")
-def my_assignments(db: DbSession, user: CurrentUser) -> MyAssignmentsResponse:
-    result = my_work.my_assignments(db, user.id)
+def my_assignments(
+    db: DbSession, user: CurrentUser, cycle_id: CycleIdQuery = None
+) -> MyAssignmentsResponse:
+    result = my_work.my_assignments(db, user.id, cycle_id)
     return MyAssignmentsResponse(
         cycle=CycleBrief(
-            id=result.cycle.id, name=result.cycle.name, status=result.cycle.status
+            id=result.cycle.id,
+            name=result.cycle.name,
+            status=result.cycle.status,
+            end_date=result.cycle.end_date,
         ),
         items=[
             MyAssignmentOut(
@@ -82,6 +89,7 @@ def my_assignments(db: DbSession, user: CurrentUser) -> MyAssignmentsResponse:
                 review_type=row.review_type,
                 status=row.status,
                 submitted_at=row.submitted_at,
+                overdue=row.overdue,
                 reviewee=UserRef(id=row.reviewee_id, name=row.reviewee_name),
             )
             for row in result.items

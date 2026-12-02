@@ -17,7 +17,7 @@ from app.models import (
     User,
 )
 from app.services import cycles
-from app.services.assignments import visible_to
+from app.services.assignments import is_overdue, visible_to
 
 TEAM_MEMBER_NOT_FOUND = "TEAM_MEMBER_NOT_FOUND"
 
@@ -38,14 +38,30 @@ REVIEW_TYPE_ORDER = case(
 
 
 @dataclass
+class MyAssignment:
+    id: int
+    review_type: ReviewType
+    status: AssignmentStatus
+    submitted_at: datetime | None
+    overdue: bool
+    reviewee_id: int
+    reviewee_name: str
+
+
+@dataclass
 class MyAssignments:
     cycle: Cycle
-    items: list[Row]
+    items: list[MyAssignment]
 
 
-def my_assignments(db: Session, user_id: int) -> MyAssignments:
-    """The reviews I write in the open cycle (ASG-1)."""
-    cycle = cycles.get_open_cycle(db)
+def my_assignments(
+    db: Session, user_id: int, cycle_id: int | None = None
+) -> MyAssignments:
+    """The reviews I write (ASG-1): in the open cycle, or in the cycle I name (W9, P11)."""
+    if cycle_id is None:
+        cycle = cycles.get_open_cycle(db)
+    else:
+        cycle = cycles.get_cycle(db, cycle_id)
     reviewee = aliased(User)
     rows = db.execute(
         select(
@@ -65,7 +81,19 @@ def my_assignments(db: Session, user_id: int) -> MyAssignments:
         )
         .order_by(REVIEW_TYPE_ORDER, reviewee.name, Assignment.id)
     ).all()
-    return MyAssignments(cycle=cycle, items=list(rows))
+    items = [
+        MyAssignment(
+            id=row.id,
+            review_type=row.review_type,
+            status=row.status,
+            submitted_at=row.submitted_at,
+            overdue=is_overdue(cycle, row.status),
+            reviewee_id=row.reviewee_id,
+            reviewee_name=row.reviewee_name,
+        )
+        for row in rows
+    ]
+    return MyAssignments(cycle=cycle, items=items)
 
 
 # ---------------------------------------------------------------- my team

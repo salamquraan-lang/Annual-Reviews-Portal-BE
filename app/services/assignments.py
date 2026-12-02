@@ -6,10 +6,13 @@ from dataclasses import dataclass
 from sqlalchemy import ColumnElement, Row, and_, func, not_, or_, select
 from sqlalchemy.orm import Session, aliased
 
+from app import clock
 from app.models import (
     Assignment,
     AssignmentStatus,
+    Cycle,
     CycleParticipant,
+    CycleStatus,
     ReviewType,
     User,
 )
@@ -32,6 +35,18 @@ def visible_to(caller_id: int) -> ColumnElement[bool]:
             Assignment.reviewee_id == caller_id,
             Assignment.review_type.in_([ReviewType.peer, ReviewType.upward]),
         )
+    )
+
+
+def is_overdue(cycle: Cycle, status: AssignmentStatus) -> bool:
+    """W11: an unsubmitted review of an open cycle is overdue from the day after the end date.
+
+    It is worked out on every request and never stored, so a later end date clears it.
+    """
+    return (
+        cycle.status == CycleStatus.open
+        and status != AssignmentStatus.submitted
+        and clock.today() > cycle.end_date
     )
 
 

@@ -1,4 +1,6 @@
 # app/schemas/my_work.py
+from datetime import date
+
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.models import AssignmentStatus, CycleStatus, ReviewType
@@ -9,9 +11,12 @@ from app.schemas.participants import UserRef, UserState
 
 
 class CycleBrief(BaseModel):
+    model_config = ConfigDict(populate_by_name=True)
+
     id: int
     name: str
     status: CycleStatus
+    end_date: date = Field(serialization_alias="endDate")
 
 
 class MyAssignmentOut(BaseModel):
@@ -22,6 +27,8 @@ class MyAssignmentOut(BaseModel):
     status: AssignmentStatus
     # Null unless the status is submitted.
     submitted_at: UtcDateTime | None = Field(serialization_alias="submittedAt")
+    # True only while the cycle is open and its end date has passed (W11).
+    overdue: bool
     reviewee: UserRef
 
 
