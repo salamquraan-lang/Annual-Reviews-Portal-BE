@@ -327,3 +327,21 @@ def test_reopening_discards_the_adjustment(client, db, world, admin_headers):
     world.calculate(team.cycle)
     body = client.get(results_url(team.cycle, team.reports[0]), headers=admin_headers).json()
     assert (body["finalScore"], body["adjustment"]) == (4.18, None)
+
+
+def test_an_admin_cannot_adjust_their_own_result(client, world, admin_headers):
+    # V4: an admin has the reviewee's limits on their own result. Another admin adjusts it.
+    team = reviewed_team(world)
+    world.calculate(team.cycle)
+    ann = team.reports[0]
+    ann.role = Role.admin
+    world.db.commit()
+
+    url = results_url(team.cycle, ann) + "/adjustment"
+    res = client.put(url, headers=world.headers(ann), json={"score": 5, "reason": "Mine."})
+    assert res.status_code == 403
+    assert error_code(res) == scoring.OWN_RESULT
+    assert client.get(results_url(team.cycle, ann), headers=admin_headers).json()["adjustment"] is None
+
+    res = client.put(url, headers=admin_headers, json={"score": 4.5, "reason": "Calibration meeting."})
+    assert res.status_code == 200

@@ -355,3 +355,34 @@ def test_an_employee_sees_only_an_approved_reward(client, db, world, admin_heade
     assert client.get(url, headers=world.headers(max_)).json()["reward"] is None
     listed = client.get("/api/users/me/results", headers=world.headers(ann)).json()["items"]
     assert listed[0]["reward"] == {"raisePct": 4.0, "bonusPct": 2.5}
+
+
+def test_an_admin_cannot_change_or_decide_their_own_proposal(client, db, world, admin_headers):
+    # V4: an admin cannot adjust, approve, reject or reverse their own proposal. Another admin must.
+    team = finalize(client, db, world, admin_headers)
+    ann = team.reports[0]
+    ann.role = Role.admin
+    db.commit()
+    own = world.headers(ann)
+    url = f"/api/reward-proposals/{by_name(proposals(client, admin_headers, team))['Ann Report']['id']}"
+
+    for res in (
+        client.patch(url, headers=own, json={"raisePct": 9, "reason": "Mine."}),
+        client.post(url + "/approve", headers=own),
+        client.post(url + "/reject", headers=own),
+    ):
+        assert res.status_code == 403
+        assert error_code(res) == rewards.OWN_PROPOSAL
+    body = client.get(url, headers=admin_headers).json()
+    assert (body["status"], body["raisePct"], body["adjusted"]) == ("proposed", 4.0, False)
+
+    assert client.post(url + "/approve", headers=admin_headers).status_code == 200
+    res = client.post(url + "/reverse", headers=own, json={"reason": "Mine."})
+    assert res.status_code == 403
+    assert error_code(res) == rewards.OWN_PROPOSAL
+    assert client.get(url, headers=admin_headers).json()["status"] == "approved"
+
+    # Ann can still read her own proposal like any admin, and decide the others'.
+    assert client.get(url, headers=own).status_code == 200
+    max_id = by_name(proposals(client, own, team))["Max Manager"]["id"]
+    assert client.post(f"/api/reward-proposals/{max_id}/approve", headers=own).status_code == 200

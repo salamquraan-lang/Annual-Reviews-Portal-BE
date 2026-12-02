@@ -34,6 +34,7 @@ PROPOSAL_NOT_FOUND = "REWARD_PROPOSAL_NOT_FOUND"
 PROPOSALS_NOT_AVAILABLE = "REWARD_PROPOSALS_NOT_AVAILABLE"
 PROPOSAL_NOT_PROPOSED = "REWARD_PROPOSAL_NOT_PROPOSED"
 PROPOSAL_NOT_DECIDED = "REWARD_PROPOSAL_NOT_DECIDED"
+OWN_PROPOSAL = "OWN_REWARD_PROPOSAL"
 
 # Codes of the band problems (RWD-1, RW2). services.cycles.finalize_cycle refuses while any exist.
 NO_BANDS = "REWARD_BANDS_EMPTY"
@@ -409,6 +410,14 @@ def _lock_proposal(db: Session, proposal_id: int) -> RewardProposal:
     return proposal
 
 
+def _require_not_own(proposal: RewardProposal, actor_id: int) -> None:
+    # V4: an admin cannot adjust or decide their own proposal. Another admin must do it.
+    if proposal.user_id == actor_id:
+        raise AppError(
+            403, OWN_PROPOSAL, "You cannot change or decide your own reward proposal. Another admin must do it."
+        )
+
+
 def _require_proposed(proposal: RewardProposal) -> None:
     if proposal.status != ProposalStatus.proposed:
         raise AppError(
@@ -436,6 +445,7 @@ def adjust_proposal(
 ) -> ProposalDetail:
     """RWD-8 and RW6: change the raise or the bonus of a proposed proposal, with a reason."""
     proposal = _lock_proposal(db, proposal_id)
+    _require_not_own(proposal, actor_id)
     _require_proposed(proposal)
     old = _values(proposal)
     if raise_pct is not None:
@@ -460,6 +470,7 @@ def adjust_proposal(
 
 def _decide(db: Session, actor_id: int, proposal_id: int, status: ProposalStatus, action: str) -> ProposalDetail:
     proposal = _lock_proposal(db, proposal_id)
+    _require_not_own(proposal, actor_id)
     _require_proposed(proposal)
     old = _values(proposal)
     proposal.status = status
@@ -484,6 +495,7 @@ def reject_proposal(db: Session, actor_id: int, proposal_id: int) -> ProposalDet
 def reverse_decision(db: Session, actor_id: int, proposal_id: int, reason: str) -> ProposalDetail:
     """RWD-11 and RW8: an approved or rejected proposal goes back to proposed, with a reason."""
     proposal = _lock_proposal(db, proposal_id)
+    _require_not_own(proposal, actor_id)
     if proposal.status == ProposalStatus.proposed:
         raise AppError(409, PROPOSAL_NOT_DECIDED, "The proposal is proposed. There is no decision to reverse.")
     old = _values(proposal) | {"decidedBy": proposal.decided_by}

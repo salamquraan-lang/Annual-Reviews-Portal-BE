@@ -50,6 +50,7 @@ RESULTS_FROZEN = "RESULTS_FROZEN"
 RESULT_NOT_FOUND = "RESULT_NOT_FOUND"
 PARTICIPANT_NOT_FOUND = "PARTICIPANT_NOT_FOUND"
 TEAM_MEMBER_NOT_FOUND = "TEAM_MEMBER_NOT_FOUND"
+OWN_RESULT = "OWN_RESULT"
 
 # Codes of the problems that stop a cycle from opening (for services.cycles._template_problems).
 WEIGHTS_SUM = "SCORE_WEIGHTS_SUM"
@@ -607,6 +608,9 @@ def get_result(db: Session, cycle_id: int, user_id: int) -> ResultDetail:
 def adjust_result(db: Session, actor_id: int, cycle_id: int, user_id: int, score: Decimal, reason: str) -> ResultDetail:
     """SCR-6 and S10: HR sets a person's final score, with a reason, while the cycle is closed."""
     cycle = _lock_cycle(db, cycle_id)
+    # V4: an admin has the reviewee's limits on their own result. Another admin must adjust it.
+    if user_id == actor_id:
+        raise AppError(403, OWN_RESULT, "You cannot adjust your own result. Another admin must do it.")
     if cycle.status == CycleStatus.finalized:
         raise AppError(409, RESULTS_FROZEN, "The cycle is finalized. Its results cannot change any more.")
     if cycle.status != CycleStatus.closed:
