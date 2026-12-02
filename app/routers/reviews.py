@@ -13,6 +13,10 @@ from app.schemas.reviews import (
     ReviewQuestionOut,
     ReviewSectionOut,
     ReviewTemplateOut,
+    SaveAnswers,
+    SaveAnswersResponse,
+    SavedAnswerOut,
+    SavedAssignmentOut,
 )
 from app.services import reviews
 
@@ -79,3 +83,41 @@ def get_review(
     # The form holds a draft that only its reviewer may read, so no cache keeps a copy.
     response.headers["Cache-Control"] = "no-store"
     return _form_out(reviews.get_form(db, user, assignment_id))
+
+
+@router.patch("/{assignment_id}/answers")
+def save_answers(
+    db: DbSession, user: CurrentUser, assignment_id: AssignmentId, body: SaveAnswers
+) -> SaveAnswersResponse:
+    result = reviews.save_answers(
+        db,
+        user,
+        assignment_id,
+        [
+            reviews.AnswerInput(item.question_id, item.rating, item.comment)
+            for item in body.answers
+        ],
+    )
+    return SaveAnswersResponse(
+        assignment=SavedAssignmentOut(
+            id=result.assignment.id,
+            status=result.assignment.status,
+            editable=result.editable,
+            overdue=result.overdue,
+        ),
+        answers=[
+            SavedAnswerOut(
+                question_id=answer.question_id,
+                rating=answer.rating,
+                comment=answer.comment,
+            )
+            for answer in result.answers
+        ],
+    )
+
+
+@router.post("/{assignment_id}/submit")
+def submit_review(
+    db: DbSession, user: CurrentUser, assignment_id: AssignmentId
+) -> ReviewFormOut:
+    return _form_out(reviews.submit(db, user, assignment_id))
