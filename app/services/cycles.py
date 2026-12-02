@@ -235,6 +235,22 @@ def lock_cycle(db: Session, cycle_id: int) -> Cycle:
     return _lock_cycle(db, cycle_id)
 
 
+def lock_cycle_shared(db: Session, cycle_id: int) -> Cycle:
+    """Lock the cycle row so that it cannot change, while other shared locks may still hold it.
+
+    Writing a review needs the cycle to stay open until the commit. Many reviewers can write at
+    once, so they share the lock. Closing or reopening takes the exclusive lock, so it waits for
+    every writer to finish, and new writers wait for it. Locking comes first, so every plain read
+    after it sees the latest committed data.
+    """
+    cycle = db.scalar(
+        select(Cycle).where(Cycle.id == cycle_id).with_for_update(read=True).execution_options(populate_existing=True)
+    )
+    if cycle is None:
+        raise _not_found()
+    return cycle
+
+
 def require_open(cycle: Cycle) -> None:
     # P6 and P10: people and peers change only while the cycle is open.
     if cycle.status != CycleStatus.open:
