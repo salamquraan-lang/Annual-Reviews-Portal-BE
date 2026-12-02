@@ -7,8 +7,9 @@ from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from app import clock
 from app.errors import AppError, bad_request
-from app.models import Cycle, CycleStatus, CycleType, utcnow
+from app.models import Cycle, CycleStatus, CycleType
 from app.services import question_bank, snapshot, templates
 
 # Error codes. Message text lives next to the line that raises it.
@@ -329,7 +330,7 @@ def change_end_date(db: Session, actor_id: int, cycle_id: int, end_date: date) -
         return cycle
     if end_date < cycle.start_date:
         raise bad_request(INVALID_DATE_RANGE, "The end date must not be before the start date.")
-    if end_date < utcnow().date():
+    if end_date < clock.today():
         raise bad_request(END_DATE_IN_PAST, "The end date cannot be in the past.")
 
     old_end_date = cycle.end_date
