@@ -4,7 +4,7 @@ from dataclasses import dataclass
 from sqlalchemy import Select, delete, func, select
 from sqlalchemy.orm import Session
 
-from app.errors import AppError, bad_request
+from app.errors import AppError, bad_request, try_again
 from app.models import (
     Criterion,
     Cycle,
@@ -31,7 +31,6 @@ SAME_QUESTION = "SAME_QUESTION"
 SOURCE_TEMPLATE_NOT_FOUND = "SOURCE_TEMPLATE_NOT_FOUND"
 REVIEW_TYPE_MISMATCH = "REVIEW_TYPE_MISMATCH"
 SAME_CYCLE = "SAME_CYCLE"
-TRY_AGAIN = "TRY_AGAIN"
 
 # How often lock_after_cycles starts over before it gives up.
 LOCK_ATTEMPTS = 5
@@ -187,7 +186,7 @@ def lock_after_cycles[Row](db: Session, cycles_in_use: Select, lock_row: Callabl
         if set(db.scalars(cycles_in_use).all()) <= cycle_ids:
             return row
         db.rollback()
-    raise AppError(409, TRY_AGAIN, "Other changes are being saved at the same time. Try again.")
+    raise try_again()
 
 
 def _load_for_change(db: Session, template_id: int, also_lock_cycle_id: int | None = None) -> Template:
