@@ -1,32 +1,16 @@
 """Tests for races and MySQL-specific behavior: row locks, unique indexes and the 1062 error."""
 
-from concurrent.futures import ThreadPoolExecutor
 from datetime import date
-from threading import Barrier
 
 import pytest
-from fastapi.testclient import TestClient
 from sqlalchemy import update
 from sqlalchemy.exc import DBAPIError
 
-from app.main import create_app
 from app.models import CycleStatus, CycleType, Department
 from app.services import cycles as cycles_service
 from app.services import departments as departments_service
+from tests.concurrency_helpers import run_together
 from tests.conftest import bearer, error_code
-
-
-def run_together(calls):
-    """Run the calls at the same moment, each with its own client. Returns the responses in order."""
-    barrier = Barrier(len(calls))
-
-    def worker(call):
-        with TestClient(create_app()) as client:
-            barrier.wait()
-            return call(client)
-
-    with ThreadPoolExecutor(max_workers=len(calls)) as pool:
-        return list(pool.map(worker, calls))
 
 
 class TestDuplicateKeyIsMappedTo409:
@@ -67,9 +51,14 @@ class TestDuplicateKeyIsMappedTo409:
         assert res.status_code == 409
         assert error_code(res) == "CYCLE_YEAR_TYPE_TAKEN"
 
-    def test_second_open_cycle(self, client, admin, make_cycle, monkeypatch):
+    def test_second_open_cycle(
+        self, client, admin, make_cycle, give_templates, give_everyone_a_department, monkeypatch
+    ):
         make_cycle(year=2025, status=CycleStatus.open)
         draft = make_cycle(year=2026)
+        # Without these two the request stops at CYCLE_NOT_READY and never reaches the index.
+        give_templates(draft)
+        give_everyone_a_department()
         monkeypatch.setattr(cycles_service, "_other_open_cycle_exists", lambda *args, **kwargs: False)
 
         res = client.post(f"/api/cycles/{draft.id}/open", headers=bearer(admin))
@@ -77,9 +66,13 @@ class TestDuplicateKeyIsMappedTo409:
         assert res.status_code == 409
         assert error_code(res) == "ANOTHER_CYCLE_OPEN"
 
-    def test_the_failed_request_leaves_the_data_unchanged(self, client, admin, make_cycle, monkeypatch):
+    def test_the_failed_request_leaves_the_data_unchanged(
+        self, client, admin, make_cycle, give_templates, give_everyone_a_department, monkeypatch
+    ):
         make_cycle(year=2025, status=CycleStatus.open)
         draft = make_cycle(year=2026)
+        give_templates(draft)
+        give_everyone_a_department()
         monkeypatch.setattr(cycles_service, "_other_open_cycle_exists", lambda *args, **kwargs: False)
         client.post(f"/api/cycles/{draft.id}/open", headers=bearer(admin))
 
@@ -89,9 +82,12 @@ class TestDuplicateKeyIsMappedTo409:
 
 
 class TestSimultaneousRequests:
-    def test_two_cycles_cannot_both_be_opened(self, admin, make_cycle):
+    def test_two_cycles_cannot_both_be_opened(self, admin, make_cycle, give_templates, give_everyone_a_department):
         first = make_cycle(year=2025)
         second = make_cycle(year=2026)
+        give_templates(first)
+        give_templates(second)
+        give_everyone_a_department()
         headers = bearer(admin)
 
         responses = run_together(

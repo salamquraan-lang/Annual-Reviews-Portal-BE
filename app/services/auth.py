@@ -10,7 +10,13 @@ from app.config import get_settings
 from app.errors import AppError, bad_request, forbidden, unauthorized
 from app.mailer import Mail, Mailer
 from app.models import AuthToken, AuthTokenType, RefreshToken, Role, User, utcnow
-from app.security import create_access_token, hash_password, hash_token, random_token, verify_password
+from app.security import (
+    create_access_token,
+    hash_password,
+    hash_token,
+    random_token,
+    verify_password,
+)
 
 INVALID_LOGIN = AppError(401, "INVALID_CREDENTIALS", "Email or password is incorrect.")
 SESSION_EXPIRED = "Session expired. Please log in again."

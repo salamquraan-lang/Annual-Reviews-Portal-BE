@@ -3,7 +3,13 @@ from fastapi.testclient import TestClient
 from app.config import get_settings
 from app.main import create_app
 from app.models import Role
-from app.security import create_access_token, decode_access_token, hash_token, random_token, verify_password
+from app.security import (
+    create_access_token,
+    decode_access_token,
+    hash_token,
+    random_token,
+    verify_password,
+)
 from tests.conftest import PASSWORD, PASSWORD_HASH, login
 
 

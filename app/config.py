@@ -1,5 +1,6 @@
 from functools import lru_cache
 from typing import Literal
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -13,6 +14,8 @@ class Settings(BaseSettings):
     database_url: str
     app_url: str = "http://localhost:5173"
     trust_proxy: bool = False
+    # The timezone that decides what "today" is, for example Asia/Hebron. See app/clock.py.
+    app_timezone: str = "UTC"
 
     jwt_access_secret: str = Field(min_length=32)
     access_token_ttl_minutes: int = 15
@@ -34,6 +37,15 @@ class Settings(BaseSettings):
     @classmethod
     def _use_pymysql_driver(cls, value: str) -> str:
         return "mysql+pymysql://" + value.removeprefix("mysql://") if value.startswith("mysql://") else value
+
+    @field_validator("app_timezone")
+    @classmethod
+    def _known_timezone(cls, value: str) -> str:
+        try:
+            ZoneInfo(value)
+        except (ZoneInfoNotFoundError, ValueError):
+            raise ValueError(f"'{value}' is not a timezone name. Use a name like 'Asia/Hebron' or 'UTC'.") from None
+        return value
 
     @property
     def is_production(self) -> bool:
