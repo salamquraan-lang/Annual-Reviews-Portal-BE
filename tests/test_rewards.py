@@ -172,7 +172,7 @@ def test_band_hooks(client, db, world, admin_headers):
 def finalize(client, db, world, admin_headers):
     """The worked example of test_results, with Max adjusted to 4.6, then finalized.
 
-    Ann 4.18 -> 3 to 4.5 (4 and 2.5). Max 4.6 -> 4.5 to 5 (6 and 3). Pia 5.00 -> 4.5 to 5.
+    Ann 4.23 -> 3 to 4.5 (4 and 2.5). Max 4.6 -> 4.5 to 5 (6 and 3). Pia 5.00 -> 4.5 to 5.
     Bea, Ben and Cal have no result, so no proposal (S13).
     """
     team = reviewed_team(world)
@@ -216,7 +216,7 @@ def test_finalizing_makes_one_proposal_per_result(client, db, world, admin_heade
         "cycleId": team.cycle.id,
         "user": {"id": team.reports[0].id, "name": "Ann Report"},
         "department": {"id": world.department.id, "name": "Engineering"},
-        "finalScore": 4.18,
+        "finalScore": 4.23,
         "raisePct": 4.0,
         "bonusPct": 2.5,
         "status": "proposed",

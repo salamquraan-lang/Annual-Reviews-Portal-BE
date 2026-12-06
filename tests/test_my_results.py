@@ -26,12 +26,12 @@ def test_my_result_in_a_finalized_cycle(client, world):
     assert res.status_code == 200, res.text
     body = res.json()
     assert body["cycle"] == {"id": team.cycle.id, "name": team.cycle.name, "status": "finalized"}
-    assert body["finalScore"] == 4.18
+    assert body["finalScore"] == 4.23
     # Only the types that have a score. No response counts, no authors.
     assert body["reviewTypes"] == [
-        {"reviewType": "self", "weight": 20, "score": 4.0},
-        {"reviewType": "manager", "weight": 50, "score": 4.5},
-        {"reviewType": "peer", "weight": 30, "score": 3.75},
+        {"reviewType": "self", "weight": 25, "score": 4.0},
+        {"reviewType": "manager", "weight": 55, "score": 4.5},
+        {"reviewType": "peer", "weight": 20, "score": 3.75},
     ]
     assert [c["score"] for c in body["criteria"]] == [3.8, 4.0]
     assert body["reward"] is None
@@ -87,7 +87,7 @@ def test_my_results_list_only_finalized_cycles(client, world):
             {
                 "cycle": {"id": team.cycle.id, "name": team.cycle.name, "status": "finalized"},
                 "year": team.cycle.year,
-                "finalScore": 4.18,
+                "finalScore": 4.23,
                 "reward": None,
             }
         ]
@@ -111,7 +111,7 @@ def test_a_manager_lists_their_direct_reports(client, world):
     assert res.status_code == 200
     assert res.json() == {
         "items": [
-            {"user": {"id": team.reports[0].id, "name": "Ann Report"}, "finalScore": 4.18},
+            {"user": {"id": team.reports[0].id, "name": "Ann Report"}, "finalScore": 4.23},
             {"user": {"id": team.reports[1].id, "name": "Ben Report"}, "finalScore": None},
             {"user": {"id": team.reports[2].id, "name": "Cal Report"}, "finalScore": None},
         ]
@@ -125,7 +125,7 @@ def test_a_manager_sees_a_report_without_comments(client, world):
     assert res.status_code == 200
     body = res.json()
     assert set(body) == {"cycle", "user", "finalScore", "reviewTypes", "criteria"}
-    assert body["finalScore"] == 4.18
+    assert body["finalScore"] == 4.23
     assert [t["reviewType"] for t in body["reviewTypes"]] == ["self", "manager", "peer"]
 
 

@@ -11,8 +11,8 @@ from tests.conftest import error_code
 from tests.scoring_helpers import admin_headers, admin_user, world  # noqa: F401
 
 DEFAULTS = {
-    "withoutReports": {"self": 20, "manager": 50, "peer": 30, "upward": 0},
-    "managers": {"self": 15, "manager": 40, "peer": 25, "upward": 20},
+    "withoutReports": {"self": 25, "manager": 55, "peer": 20, "upward": 0},
+    "managers": {"self": 25, "manager": 40, "peer": 20, "upward": 15},
 }
 CHANGED = {
     "withoutReports": {"self": 10, "manager": 60, "peer": 30, "upward": 0},

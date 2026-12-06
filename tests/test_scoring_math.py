@@ -62,10 +62,10 @@ def test_type_score_is_the_plain_average_of_its_reviews():
 
 
 def test_final_score_leaves_missing_types_out():
-    # S3: self 4 (20) and manager 3 (50). The missing peer type is not counted as 0.
+    # S3: self 4 (25) and manager 3 (55). The missing peer type is not counted as 0.
     types = type_scores({SELF: [Fraction(4)], MANAGER: [Fraction(3)]}, WITHOUT)
-    assert final_score(types) == Fraction(4 * 20 + 3 * 50, 70)
-    assert round_score(final_score(types)) == D("3.29")
+    assert final_score(types) == Fraction(4 * 25 + 3 * 55, 80)
+    assert round_score(final_score(types)) == D("3.31")
 
 
 def test_a_type_with_weight_zero_is_not_included():
@@ -84,10 +84,10 @@ def test_no_included_type_means_no_final_score():
 # ----------------------------------------------------------------- weights
 
 
-def test_default_weights_are_the_pdf_ones():
+def test_default_weights():
     # S8.
-    assert WITHOUT == {MANAGER: 50, PEER: 30, SELF: 20, UPWARD: 0}
-    assert MANAGERS == {MANAGER: 40, PEER: 25, UPWARD: 20, SELF: 15}
+    assert WITHOUT == {SELF: 25, MANAGER: 55, PEER: 20, UPWARD: 0}
+    assert MANAGERS == {SELF: 25, MANAGER: 40, PEER: 20, UPWARD: 15}
     assert weight_problems_of(DEFAULT_WEIGHTS) == []
 
 

@@ -26,9 +26,9 @@ def reviewed_team(world: World, status: CycleStatus = CycleStatus.closed) -> Tea
     """The worked example. A review's score is (clear + 3 x on_time) / 4.
 
     Ann: self 4, manager 4.5, peers 3.5, 4 and 3.75 (average 3.75), plus one draft that is left out.
-         Without reports: (4 x 20 + 4.5 x 50 + 3.75 x 30) / 100 = 4.175, rounded to 4.18.
+         Without reports: (4 x 25 + 4.5 x 55 + 3.75 x 20) / 100 = 4.225, rounded to 4.23.
     Max: self 4, manager 2, one peer review (too few), upward 5, 4 and 3 (average 4).
-         Manager: (4 x 15 + 2 x 40 + 4 x 20) / 75 = 2.9333, rounded to 2.93.
+         Manager: (4 x 25 + 2 x 40 + 4 x 15) / 80 = 3.00.
     Pia: a self review of 5 only. 5.00.
     Bea, Ben and Cal have no submitted review about them, so no result (S5).
     """
@@ -69,8 +69,8 @@ def test_closing_stores_one_result_per_person_with_a_score(db, world):
     results = {r.user_id: r for r in db.query(Result).filter(Result.cycle_id == team.cycle.id)}
     ann, max_, pia = team.reports[0], team.manager, team.outsider
     assert set(results) == {ann.id, max_.id, pia.id}
-    assert (results[ann.id].calculated_score, results[ann.id].review_types_included) == (D("4.18"), 3)
-    assert (results[max_.id].calculated_score, results[max_.id].review_types_included) == (D("2.93"), 3)
+    assert (results[ann.id].calculated_score, results[ann.id].review_types_included) == (D("4.23"), 3)
+    assert (results[max_.id].calculated_score, results[max_.id].review_types_included) == (D("3.00"), 3)
     assert (results[pia.id].calculated_score, results[pia.id].review_types_included) == (D("5.00"), 1)
     # S4: Max and Bea manage other participants. Ann and Pia do not.
     assert results[max_.id].score_group == ScoreGroup.managers
@@ -128,8 +128,8 @@ def test_list_every_participant_with_their_result(client, world, admin_headers):
         "department": {"id": world.department.id, "name": "Engineering"},
         "manager": {"id": team.manager.id, "name": "Max Manager"},
         "group": "without_reports",
-        "finalScore": 4.18,
-        "calculatedScore": 4.18,
+        "finalScore": 4.23,
+        "calculatedScore": 4.23,
         "adjusted": False,
         "reviewTypesIncluded": 3,
     }
@@ -194,11 +194,11 @@ def test_breakdown_of_one_person(client, world, admin_headers):
     assert body["cycle"] == {"id": team.cycle.id, "name": team.cycle.name, "status": "closed"}
     assert body["user"] == {"id": ann.id, "name": "Ann Report"}
     assert body["group"] == "without_reports"
-    assert (body["finalScore"], body["calculatedScore"], body["adjustment"]) == (4.18, 4.18, None)
+    assert (body["finalScore"], body["calculatedScore"], body["adjustment"]) == (4.23, 4.23, None)
     assert body["reviewTypes"] == [
-        {"reviewType": "self", "weight": 20, "score": 4.0, "responses": 1, "included": True},
-        {"reviewType": "manager", "weight": 50, "score": 4.5, "responses": 1, "included": True},
-        {"reviewType": "peer", "weight": 30, "score": 3.75, "responses": 3, "included": True},
+        {"reviewType": "self", "weight": 25, "score": 4.0, "responses": 1, "included": True},
+        {"reviewType": "manager", "weight": 55, "score": 4.5, "responses": 1, "included": True},
+        {"reviewType": "peer", "weight": 20, "score": 3.75, "responses": 3, "included": True},
         {"reviewType": "upward", "weight": 0, "score": None, "responses": 0, "included": False},
     ]
     # S1: Communication is rated 4, 3, 5, 4 and 3; Delivery 4, 5, 3, 4 and 4.
@@ -213,9 +213,9 @@ def test_breakdown_shows_types_that_have_too_few_responses(client, world, admin_
     world.calculate(team.cycle)
     body = client.get(results_url(team.cycle, team.manager), headers=admin_headers).json()
     types = {t["reviewType"]: t for t in body["reviewTypes"]}
-    assert body["group"] == "managers" and body["finalScore"] == 2.93
-    assert types["peer"] == {"reviewType": "peer", "weight": 25, "score": None, "responses": 1, "included": False}
-    assert types["upward"] == {"reviewType": "upward", "weight": 20, "score": 4.0, "responses": 3, "included": True}
+    assert body["group"] == "managers" and body["finalScore"] == 3.0
+    assert types["peer"] == {"reviewType": "peer", "weight": 20, "score": None, "responses": 1, "included": False}
+    assert types["upward"] == {"reviewType": "upward", "weight": 15, "score": 4.0, "responses": 3, "included": True}
 
 
 def test_breakdown_of_a_person_without_a_result(client, world, admin_headers):
@@ -248,7 +248,7 @@ def test_adjust_a_result(client, world, admin_headers, admin_user):
     )
     assert res.status_code == 200, res.text
     body = res.json()
-    assert (body["finalScore"], body["calculatedScore"]) == (3.5, 4.18)
+    assert (body["finalScore"], body["calculatedScore"]) == (3.5, 4.23)
     adjustment = body["adjustment"]
     assert (adjustment["score"], adjustment["reason"]) == (3.5, "Calibration meeting.")
     assert adjustment["adjustedBy"] == {"id": admin_user.id, "name": "Ada Admin"}
@@ -326,7 +326,7 @@ def test_reopening_discards_the_adjustment(client, db, world, admin_headers):
     db.commit()
     world.calculate(team.cycle)
     body = client.get(results_url(team.cycle, team.reports[0]), headers=admin_headers).json()
-    assert (body["finalScore"], body["adjustment"]) == (4.18, None)
+    assert (body["finalScore"], body["adjustment"]) == (4.23, None)
 
 
 def test_an_admin_cannot_adjust_their_own_result(client, world, admin_headers):

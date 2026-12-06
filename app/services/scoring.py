@@ -62,19 +62,19 @@ TOTAL = 100
 # The order review types are shown in.
 REVIEW_TYPES = (ReviewType.self_, ReviewType.manager, ReviewType.peer, ReviewType.upward)
 
-# S8: the PDF defaults.
+# S8: the default weights of a new cycle. Admins can change them per cycle.
 DEFAULT_WEIGHTS: dict[ScoreGroup, dict[ReviewType, int]] = {
     ScoreGroup.without_reports: {
-        ReviewType.self_: 20,
-        ReviewType.manager: 50,
-        ReviewType.peer: 30,
+        ReviewType.self_: 25,
+        ReviewType.manager: 55,
+        ReviewType.peer: 20,
         ReviewType.upward: 0,
     },
     ScoreGroup.managers: {
-        ReviewType.self_: 15,
+        ReviewType.self_: 25,
         ReviewType.manager: 40,
-        ReviewType.peer: 25,
-        ReviewType.upward: 20,
+        ReviewType.peer: 20,
+        ReviewType.upward: 15,
     },
 }
 
