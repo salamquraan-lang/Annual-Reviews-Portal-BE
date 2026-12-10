@@ -9,8 +9,16 @@ from sqlalchemy.orm import Session
 
 from app import clock
 from app.errors import AppError, bad_request
-from app.models import Cycle, CycleStatus, CycleType
-from app.services import question_bank, snapshot, templates
+from app.models import (
+    Assignment,
+    AuditAction,
+    AuditTable,
+    Cycle,
+    CycleParticipant,
+    CycleStatus,
+    CycleType,
+)
+from app.services import audit, question_bank, snapshot, templates
 
 # Error codes. Message text lives next to the line that raises it.
 NOT_FOUND = "CYCLE_NOT_FOUND"
@@ -166,10 +174,18 @@ def _flush(db: Session) -> None:
         raise
 
 
+# The audit log names its keys like the API does, in camelCase.
+_AUDIT_KEYS = {"start_date": "startDate", "end_date": "endDate"}
+
+
 def _plain(values: dict) -> dict:
-    """Turn dates and enums into plain values, so an audit row can store them as JSON."""
+    """Turn dates and enums into plain values and the keys into the audit log's names."""
     return {
-        key: value.isoformat() if isinstance(value, date) else value.value if isinstance(value, Enum) else value
+        _AUDIT_KEYS.get(key, key): value.isoformat()
+        if isinstance(value, date)
+        else value.value
+        if isinstance(value, Enum)
+        else value
         for key, value in values.items()
     }
 
@@ -287,7 +303,14 @@ def create_cycle(db: Session, actor_id: int, data: NewCycle) -> Cycle:
     db.add(cycle)
     _flush(db)
     _create_default_templates(db, cycle)
-    _audit(db, actor_id, "create", cycle.id, _plain(asdict(data)))
+    audit.record(
+        db,
+        actor_id=actor_id,
+        table=AuditTable.cycles,
+        record=cycle.id,
+        action=AuditAction.create,
+        new=_plain(asdict(data)),
+    )
     db.commit()
     return cycle
 
@@ -308,7 +331,14 @@ def copy_cycle(db: Session, actor_id: int, source_id: int, data: NewCycle) -> Cy
     db.add(cycle)
     _flush(db)
     _copy_contents(db, actor_id, source, cycle)
-    _audit(db, actor_id, "create", cycle.id, _plain(asdict(data)) | {"copied_from_id": source.id})
+    audit.record(
+        db,
+        actor_id=actor_id,
+        table=AuditTable.cycles,
+        record=cycle.id,
+        action=AuditAction.create,
+        new=_plain(asdict(data)) | {"copiedFromId": source.id},
+    )
     db.commit()
     return cycle
 
@@ -334,7 +364,15 @@ def update_cycle(db: Session, actor_id: int, cycle_id: int, changes: CycleChange
     for key, value in new.items():
         setattr(cycle, key, value)
     _flush(db)
-    _audit(db, actor_id, "update", cycle.id, {"from": _plain(old), "to": _plain(new)})
+    audit.record(
+        db,
+        actor_id=actor_id,
+        table=AuditTable.cycles,
+        record=cycle.id,
+        action=AuditAction.update,
+        old=_plain(old),
+        new=_plain(new),
+    )
     db.commit()
     return cycle
 
@@ -352,7 +390,15 @@ def change_end_date(db: Session, actor_id: int, cycle_id: int, end_date: date) -
     old_end_date = cycle.end_date
     cycle.end_date = end_date
     _flush(db)
-    _audit(db, actor_id, "change_end_date", cycle.id, {"from": old_end_date.isoformat(), "to": end_date.isoformat()})
+    audit.record(
+        db,
+        actor_id=actor_id,
+        table=AuditTable.cycles,
+        record=cycle.id,
+        action=AuditAction.change_end_date,
+        old={"endDate": old_end_date.isoformat()},
+        new={"endDate": end_date.isoformat()},
+    )
     db.commit()
     return cycle
 
@@ -365,7 +411,14 @@ def delete_cycle(db: Session, actor_id: int, cycle_id: int) -> None:
     _delete_templates(db, cycle)
     db.delete(cycle)
     _flush(db)
-    _audit(db, actor_id, "delete", cycle_id, details)
+    audit.record(
+        db,
+        actor_id=actor_id,
+        table=AuditTable.cycles,
+        record=cycle_id,
+        action=AuditAction.delete,
+        old=details,
+    )
     db.commit()
 
 
@@ -388,8 +441,21 @@ def open_cycle(db: Session, actor_id: int, cycle_id: int) -> Cycle:
     cycle.status = CycleStatus.open
     _flush(db)
     _take_snapshot_and_assign(db, cycle)
-    _archive_unused_questions(db, actor_id, cycle)
-    _audit(db, actor_id, "open", cycle.id)
+    archived = _archive_unused_questions(db, actor_id, cycle)
+    audit.record(
+        db,
+        actor_id=actor_id,
+        table=AuditTable.cycles,
+        record=cycle.id,
+        action=AuditAction.open,
+        old={"status": CycleStatus.draft},
+        new={
+            "status": CycleStatus.open,
+            "participantCount": _count(db, CycleParticipant, cycle),
+            "assignmentCount": _count(db, Assignment, cycle),
+            "archivedQuestionCount": len(archived),
+        },
+    )
     db.commit()
     return cycle
 
@@ -401,7 +467,15 @@ def close_cycle(db: Session, actor_id: int, cycle_id: int) -> Cycle:
     cycle.status = CycleStatus.closed
     _flush(db)
     _calculate_scores(db, cycle)
-    _audit(db, actor_id, "close", cycle.id)
+    audit.record(
+        db,
+        actor_id=actor_id,
+        table=AuditTable.cycles,
+        record=cycle.id,
+        action=AuditAction.close,
+        old={"status": CycleStatus.open},
+        new={"status": CycleStatus.closed},
+    )
     db.commit()
     return cycle
 
@@ -414,7 +488,15 @@ def reopen_cycle(db: Session, actor_id: int, cycle_id: int) -> Cycle:
     cycle.status = CycleStatus.open
     _flush(db)
     _discard_results(db, cycle)
-    _audit(db, actor_id, "reopen", cycle.id)
+    audit.record(
+        db,
+        actor_id=actor_id,
+        table=AuditTable.cycles,
+        record=cycle.id,
+        action=AuditAction.reopen,
+        old={"status": CycleStatus.closed},
+        new={"status": CycleStatus.open},
+    )
     db.commit()
     return cycle
 
@@ -434,7 +516,15 @@ def finalize_cycle(db: Session, actor_id: int, cycle_id: int) -> FinalizeResult:
     cycle.status = CycleStatus.finalized
     _flush(db)
     warnings = _create_reward_proposals(db, cycle)
-    _audit(db, actor_id, "finalize", cycle.id)
+    audit.record(
+        db,
+        actor_id=actor_id,
+        table=AuditTable.cycles,
+        record=cycle.id,
+        action=AuditAction.finalize,
+        old={"status": CycleStatus.closed},
+        new={"status": CycleStatus.finalized},
+    )
     db.commit()
     return FinalizeResult(cycle=cycle, warnings=warnings)
 
@@ -443,12 +533,6 @@ def finalize_cycle(db: Session, actor_id: int, cycle_id: int) -> FinalizeResult:
 # Steps that belong to other clusters. Each one runs inside the caller's transaction, before its
 # commit, and must never commit. Each stays a stub until its cluster exists. The list of all
 # hooks is at the end of the file.
-
-
-def _audit(db: Session, actor_id: int, action: str, cycle_id: int, details: dict | None = None) -> None:
-    # TODO(C12): write the audit row here, inside the caller's transaction (before commit).
-    # Do not merge this branch until this is done. Same stub as in services/departments.py.
-    return None
 
 
 def _create_default_templates(db: Session, cycle: Cycle) -> None:
@@ -479,9 +563,15 @@ def _take_snapshot_and_assign(db: Session, cycle: Cycle) -> None:
     snapshot.take_snapshot(db, cycle)
 
 
-def _archive_unused_questions(db: Session, actor_id: int, cycle: Cycle) -> None:
+def _count(db: Session, model: type[CycleParticipant | Assignment], cycle: Cycle) -> int:
+    """C12: how many people or reviews the cycle has now. The audit row of opening shows it."""
+    return db.scalar(select(func.count()).select_from(model).where(model.cycle_id == cycle.id)) or 0
+
+
+def _archive_unused_questions(db: Session, actor_id: int, cycle: Cycle) -> list[int]:
     # Q12, Q8, QB-14: archive the questions that no template of the last 3 opened cycles uses.
-    question_bank.archive_unused_questions(db, cycle, actor_id)
+    # It writes one audit row for each question and returns their ids.
+    return question_bank.archive_unused_questions(db, cycle, actor_id)
 
 
 def _calculate_scores(db: Session, cycle: Cycle) -> None:
@@ -508,7 +598,6 @@ def _create_reward_proposals(db: Session, cycle: Cycle) -> list[FinalizeWarning]
 
 
 # Hooks that are still stubs, and the cluster each one waits for:
-#   _audit                      C12            audit log
 #   _calculate_scores           SCR-3, S6      cluster 9
 #   _discard_results            C8             cluster 9
 #   _reward_band_problems       RW2            cluster 10
