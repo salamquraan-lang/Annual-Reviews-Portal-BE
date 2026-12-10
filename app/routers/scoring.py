@@ -94,7 +94,9 @@ def _visible_types(detail: scoring.ResultDetail) -> list[VisibleTypeScore]:
 
 
 def _reward(proposal) -> RewardOut | None:
-    return None if proposal is None else RewardOut(raise_pct=proposal.raise_pct, bonus_pct=proposal.bonus_pct)
+    return (
+        None if proposal is None else RewardOut(raise_amount=proposal.raise_amount, bonus_amount=proposal.bonus_amount)
+    )
 
 
 def _admin_detail(detail: scoring.ResultDetail) -> ResultDetailOut:

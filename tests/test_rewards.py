@@ -11,10 +11,23 @@ from tests.conftest import error_code
 from tests.scoring_helpers import admin_headers, admin_user, world  # noqa: F401
 from tests.test_results import reviewed_team
 
+
+def band(min_score, max_score, manager: tuple[int, int], employee: tuple[int, int]) -> dict:
+    """A band body: the (raise, bonus) for managers and for everyone else, in shekels."""
+    return {
+        "minScore": min_score,
+        "maxScore": max_score,
+        "managerRaiseAmount": manager[0],
+        "managerBonusAmount": manager[1],
+        "employeeRaiseAmount": employee[0],
+        "employeeBonusAmount": employee[1],
+    }
+
+
 STANDARD = [
-    {"minScore": 1, "maxScore": 3, "raisePct": 2, "bonusPct": 1},
-    {"minScore": 3, "maxScore": 4.5, "raisePct": 4, "bonusPct": 2.5},
-    {"minScore": 4.5, "maxScore": 5, "raisePct": 6, "bonusPct": 3},
+    band(1, 3, (300, 1500), (200, 1000)),
+    band(3, 4.5, (600, 5000), (400, 3500)),
+    band(4.5, 5, (1000, 10000), (700, 7000)),
 ]
 
 
@@ -54,8 +67,10 @@ def test_create_bands_that_cover_every_score(client, world, admin_headers):
         "cycleId": cycle.id,
         "minScore": 3.0,
         "maxScore": 4.5,
-        "raisePct": 4.0,
-        "bonusPct": 2.5,
+        "managerRaiseAmount": 600,
+        "managerBonusAmount": 5000,
+        "employeeRaiseAmount": 400,
+        "employeeBonusAmount": 3500,
     }
 
     add_bands(client, admin_headers, cycle, [STANDARD[2], STANDARD[0]])
@@ -82,14 +97,18 @@ def test_gaps_and_overlaps_are_listed_but_allowed(client, world, admin_headers):
         {**STANDARD[0], "maxScore": 0.5},
         {**STANDARD[0], "maxScore": 5.5},
         {**STANDARD[0], "maxScore": 2.555},
-        {**STANDARD[0], "raisePct": -1},
-        {**STANDARD[0], "bonusPct": 1000},
-        {**STANDARD[0], "bonusPct": "1"},
-        {"minScore": 1, "maxScore": 3, "raisePct": 2},
+        {**STANDARD[0], "employeeRaiseAmount": -1},
+        {**STANDARD[0], "managerRaiseAmount": 3_001},
+        {**STANDARD[0], "employeeBonusAmount": 20_001},
+        {**STANDARD[0], "managerRaiseAmount": 2.5},
+        {**STANDARD[0], "managerBonusAmount": "1"},
+        {k: v for k, v in STANDARD[0].items() if k != "managerBonusAmount"},
+        {**STANDARD[0], "raiseAmount": 100},
         {**STANDARD[0], "label": "Low"},
     ],
 )
 def test_invalid_bands_are_refused(client, world, admin_headers, body):
+    # A raise is at most 3,000 a month and a bonus at most 20,000.
     cycle = world.cycle(CycleStatus.draft)
     res = client.post(bands_url(cycle), headers=admin_headers, json=body)
     assert res.status_code == 400
@@ -99,13 +118,20 @@ def test_invalid_bands_are_refused(client, world, admin_headers, body):
 def test_edit_a_band(client, world, admin_headers):
     cycle = world.cycle(CycleStatus.closed)
     band_id = add_bands(client, admin_headers, cycle, [STANDARD[0]])[0]
-    res = client.patch(f"/api/reward-bands/{band_id}", headers=admin_headers, json={"maxScore": 5, "bonusPct": 0})
+    res = client.patch(
+        f"/api/reward-bands/{band_id}", headers=admin_headers, json={"maxScore": 5, "managerBonusAmount": 0}
+    )
     assert res.status_code == 200, res.text
-    assert res.json()["maxScore"] == 5.0 and res.json()["bonusPct"] == 0.0 and res.json()["raisePct"] == 2.0
+    body = res.json()
+    assert (body["maxScore"], body["managerBonusAmount"], body["managerRaiseAmount"]) == (5.0, 0, 300)
+    assert (body["employeeRaiseAmount"], body["employeeBonusAmount"]) == (200, 1000)
     assert client.get(bands_url(cycle), headers=admin_headers).json()["problems"] == []
 
 
-@pytest.mark.parametrize("body", [{}, {"raisePct": None}, {"minScore": 1.001}])
+@pytest.mark.parametrize(
+    "body",
+    [{}, {"employeeRaiseAmount": None}, {"minScore": 1.001}, {"raiseAmount": 100}, {"managerBonusAmount": 25_000}],
+)
 def test_invalid_edits_are_refused(client, world, admin_headers, body):
     cycle = world.cycle(CycleStatus.draft)
     band_id = add_bands(client, admin_headers, cycle, [STANDARD[0]])[0]
@@ -139,7 +165,7 @@ def test_bands_are_locked_once_the_cycle_is_finalized(client, world, admin_heade
     world.set_status(cycle, CycleStatus.finalized)
     for res in (
         client.post(bands_url(cycle), headers=admin_headers, json=STANDARD[1]),
-        client.patch(f"/api/reward-bands/{band_id}", headers=admin_headers, json={"raisePct": 9}),
+        client.patch(f"/api/reward-bands/{band_id}", headers=admin_headers, json={"managerRaiseAmount": 900}),
         client.delete(f"/api/reward-bands/{band_id}", headers=admin_headers),
     ):
         assert res.status_code == 409
@@ -161,8 +187,12 @@ def test_band_hooks(client, db, world, admin_headers):
     rewards.copy_bands(db, db.get(Cycle, source.id), db.get(Cycle, copy.id))
     db.commit()
     assert rewards.band_problems(db, db.get(Cycle, copy.id)) == []
-    count = db.scalar(select(func.count()).select_from(RewardRule).where(RewardRule.cycle_id == copy.id))
-    assert count == 3
+    copied = db.scalars(select(RewardRule).where(RewardRule.cycle_id == copy.id).order_by(RewardRule.min_score)).all()
+    assert [(b.manager_raise_amount, b.employee_bonus_amount) for b in copied] == [
+        (300, 1000),
+        (600, 3500),
+        (1000, 7000),
+    ]
     assert [p.code for p in rewards.band_problems(db, world.cycle(CycleStatus.draft))] == [rewards.NO_BANDS]
 
 
@@ -172,7 +202,8 @@ def test_band_hooks(client, db, world, admin_headers):
 def finalize(client, db, world, admin_headers):
     """The worked example of test_results, with Max adjusted to 4.6, then finalized.
 
-    Ann 4.23 -> 3 to 4.5 (4 and 2.5). Max 4.6 -> 4.5 to 5 (6 and 3). Pia 5.00 -> 4.5 to 5.
+    Ann 4.23 -> 3 to 4.5, employee amounts (400 and 3,500). Max is a manager: 4.6 -> 4.5 to 5, manager
+    amounts (1,000 and 10,000). Pia 5.00 -> 4.5 to 5, employee amounts (700 and 7,000).
     Bea, Ben and Cal have no result, so no proposal (S13).
     """
     team = reviewed_team(world)
@@ -217,13 +248,33 @@ def test_finalizing_makes_one_proposal_per_result(client, db, world, admin_heade
         "user": {"id": team.reports[0].id, "name": "Ann Report"},
         "department": {"id": world.department.id, "name": "Engineering"},
         "finalScore": 4.23,
-        "raisePct": 4.0,
-        "bonusPct": 2.5,
+        "raiseAmount": 400,
+        "bonusAmount": 3500,
         "status": "proposed",
     }
-    # RW4: the adjusted score chooses the band. 5.00 falls in the top band.
-    assert (items["Max Manager"]["finalScore"], items["Max Manager"]["raisePct"]) == (4.6, 6.0)
-    assert (items["Pia Peer"]["finalScore"], items["Pia Peer"]["bonusPct"]) == (5.0, 3.0)
+    # RW4: the adjusted score chooses the band, and a manager gets the band's manager amounts.
+    max_ = items["Max Manager"]
+    assert (max_["finalScore"], max_["raiseAmount"], max_["bonusAmount"]) == (4.6, 1000, 10000)
+    # 5.00 falls in the top band. Pia is an employee, so she gets less than Max from the same band.
+    pia = items["Pia Peer"]
+    assert (pia["finalScore"], pia["raiseAmount"], pia["bonusAmount"]) == (5.0, 700, 7000)
+
+
+def test_the_role_when_proposals_are_made_picks_the_amounts(client, db, world, admin_headers):
+    # Ann becomes a manager before finalizing, so she gets the manager amounts of her band.
+    team = reviewed_team(world)
+    team.reports[0].role = Role.manager
+    db.commit()
+    world.calculate(team.cycle)
+    add_bands(client, admin_headers, team.cycle)
+    cycle = db.get(Cycle, team.cycle.id, populate_existing=True)
+    cycle.status = CycleStatus.finalized
+    rewards.create_proposals(db, cycle)
+    db.commit()
+    ann = by_name(proposals(client, admin_headers, team))["Ann Report"]
+    assert (ann["raiseAmount"], ann["bonusAmount"]) == (600, 5000)
+    detail = client.get(f"/api/reward-proposals/{ann['id']}", headers=admin_headers).json()
+    assert (detail["band"]["raiseAmount"], detail["band"]["bonusAmount"], detail["adjusted"]) == (600, 5000, False)
 
 
 def test_making_proposals_twice_adds_none(client, db, world, admin_headers):
@@ -247,7 +298,13 @@ def test_proposal_detail(client, db, world, admin_headers):
     res = client.get(f"/api/reward-proposals/{ann_id}", headers=admin_headers)
     assert res.status_code == 200
     body = res.json()
-    assert body["band"] | {"id": 0} == {"id": 0, "minScore": 3.0, "maxScore": 4.5, "raisePct": 4.0, "bonusPct": 2.5}
+    assert body["band"] | {"id": 0} == {
+        "id": 0,
+        "minScore": 3.0,
+        "maxScore": 4.5,
+        "raiseAmount": 400,
+        "bonusAmount": 3500,
+    }
     assert (body["adjusted"], body["reason"], body["decidedBy"], body["adjustedBy"]) == (False, None, None, None)
 
 
@@ -258,11 +315,16 @@ def test_adjust_approve_reverse_and_reject(client, db, world, admin_headers, adm
     me = {"id": admin_user.id, "name": "Ada Admin"}
 
     # RWD-8 and RW6: adjust with a reason. The band's values stay visible.
-    res = client.patch(url, headers=admin_headers, json={"raisePct": 5, "reason": "Retention."})
+    res = client.patch(url, headers=admin_headers, json={"raiseAmount": 500, "reason": "Retention."})
     assert res.status_code == 200, res.text
     body = res.json()
-    assert (body["raisePct"], body["bonusPct"], body["adjusted"], body["reason"]) == (5.0, 2.5, True, "Retention.")
-    assert body["band"]["raisePct"] == 4.0 and body["adjustedBy"] == me
+    assert (body["raiseAmount"], body["bonusAmount"], body["adjusted"], body["reason"]) == (
+        500,
+        3500,
+        True,
+        "Retention.",
+    )
+    assert body["band"]["raiseAmount"] == 400 and body["adjustedBy"] == me
 
     # RWD-9 and RW7.
     body = client.post(f"{url}/approve", headers=admin_headers).json()
@@ -271,7 +333,7 @@ def test_adjust_approve_reverse_and_reject(client, db, world, admin_headers, adm
     for res in (
         client.post(f"{url}/approve", headers=admin_headers),
         client.post(f"{url}/reject", headers=admin_headers),
-        client.patch(url, headers=admin_headers, json={"bonusPct": 1, "reason": "Too late."}),
+        client.patch(url, headers=admin_headers, json={"bonusAmount": 100, "reason": "Too late."}),
     ):
         assert res.status_code == 409
         assert error_code(res) == rewards.PROPOSAL_NOT_PROPOSED
@@ -296,12 +358,15 @@ def test_adjust_approve_reverse_and_reject(client, db, world, admin_headers, adm
 @pytest.mark.parametrize(
     "body",
     [
-        {"raisePct": 5},
-        {"raisePct": 5, "reason": "  "},
+        {"raiseAmount": 500},
+        {"raiseAmount": 500, "reason": "  "},
         {"reason": "Nothing to change."},
-        {"raisePct": None, "reason": "Null."},
-        {"raisePct": -1, "reason": "Negative."},
-        {"raisePct": 5, "reason": "Extra.", "status": "approved"},
+        {"raiseAmount": None, "reason": "Null."},
+        {"raiseAmount": -1, "reason": "Negative."},
+        {"raiseAmount": 2.5, "reason": "Decimals."},
+        {"raiseAmount": 3_001, "reason": "Too much."},
+        {"bonusAmount": 20_001, "reason": "Too much."},
+        {"raiseAmount": 500, "reason": "Extra.", "status": "approved"},
     ],
 )
 def test_invalid_proposal_adjustments(client, db, world, admin_headers, body):
@@ -351,10 +416,10 @@ def test_an_employee_sees_only_an_approved_reward(client, db, world, admin_heade
 
     client.post(f"/api/reward-proposals/{ids['Ann Report']}/approve", headers=admin_headers)
     client.post(f"/api/reward-proposals/{ids['Max Manager']}/reject", headers=admin_headers)
-    assert client.get(url, headers=world.headers(ann)).json()["reward"] == {"raisePct": 4.0, "bonusPct": 2.5}
+    assert client.get(url, headers=world.headers(ann)).json()["reward"] == {"raiseAmount": 400, "bonusAmount": 3500}
     assert client.get(url, headers=world.headers(max_)).json()["reward"] is None
     listed = client.get("/api/users/me/results", headers=world.headers(ann)).json()["items"]
-    assert listed[0]["reward"] == {"raisePct": 4.0, "bonusPct": 2.5}
+    assert listed[0]["reward"] == {"raiseAmount": 400, "bonusAmount": 3500}
 
 
 def test_an_admin_cannot_change_or_decide_their_own_proposal(client, db, world, admin_headers):
@@ -367,14 +432,14 @@ def test_an_admin_cannot_change_or_decide_their_own_proposal(client, db, world, 
     url = f"/api/reward-proposals/{by_name(proposals(client, admin_headers, team))['Ann Report']['id']}"
 
     for res in (
-        client.patch(url, headers=own, json={"raisePct": 9, "reason": "Mine."}),
+        client.patch(url, headers=own, json={"raiseAmount": 900, "reason": "Mine."}),
         client.post(url + "/approve", headers=own),
         client.post(url + "/reject", headers=own),
     ):
         assert res.status_code == 403
         assert error_code(res) == rewards.OWN_PROPOSAL
     body = client.get(url, headers=admin_headers).json()
-    assert (body["status"], body["raisePct"], body["adjusted"]) == ("proposed", 4.0, False)
+    assert (body["status"], body["raiseAmount"], body["adjusted"]) == ("proposed", 400, False)
 
     assert client.post(url + "/approve", headers=admin_headers).status_code == 200
     res = client.post(url + "/reverse", headers=own, json={"reason": "Mine."})

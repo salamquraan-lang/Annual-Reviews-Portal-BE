@@ -538,9 +538,8 @@ def _enum(cls: type[enum.Enum], name: str) -> Enum:
     return Enum(cls, name=name, values_callable=lambda e: [m.value for m in e])
 
 
-# A score from 1.00 to 5.00 and a percentage, both with 2 decimals.
+# A score from 1.00 to 5.00, with 2 decimals.
 Score = Numeric(3, 2)
-Percent = Numeric(5, 2)
 
 
 class ScoreWeight(Base):
@@ -619,7 +618,11 @@ class RewardRule(Base):
         CheckConstraint(
             "min_score >= 1 AND max_score <= 5 AND min_score < max_score", name="reward_rules_range_check"
         ),
-        CheckConstraint("raise_pct >= 0 AND bonus_pct >= 0", name="reward_rules_percent_check"),
+        CheckConstraint(
+            "manager_raise_amount >= 0 AND manager_bonus_amount >= 0"
+            " AND employee_raise_amount >= 0 AND employee_bonus_amount >= 0",
+            name="reward_rules_amount_check",
+        ),
         Index("reward_rules_cycle_id_idx", "cycle_id", "min_score"),
     )
 
@@ -629,8 +632,11 @@ class RewardRule(Base):
     )
     min_score: Mapped[Decimal] = mapped_column(Score)
     max_score: Mapped[Decimal] = mapped_column(Score)
-    raise_pct: Mapped[Decimal] = mapped_column(Percent)
-    bonus_pct: Mapped[Decimal] = mapped_column(Percent)
+    # Whole shekels. People with the manager role get the manager amounts; everyone else the employee ones.
+    manager_raise_amount: Mapped[int] = mapped_column(Integer)
+    manager_bonus_amount: Mapped[int] = mapped_column(Integer)
+    employee_raise_amount: Mapped[int] = mapped_column(Integer)
+    employee_bonus_amount: Mapped[int] = mapped_column(Integer)
     created_at: Mapped[datetime] = mapped_column(Timestamp, default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(Timestamp, default=utcnow, onupdate=utcnow)
 
@@ -649,8 +655,8 @@ class RewardProposal(Base):
             onupdate="CASCADE",
         ),
         CheckConstraint(
-            "raise_pct >= 0 AND bonus_pct >= 0 AND band_raise_pct >= 0 AND band_bonus_pct >= 0",
-            name="reward_proposals_percent_check",
+            "raise_amount >= 0 AND bonus_amount >= 0 AND band_raise_amount >= 0 AND band_bonus_amount >= 0",
+            name="reward_proposals_amount_check",
         ),
         CheckConstraint("score >= 1 AND score <= 5", name="reward_proposals_score_check"),
         CheckConstraint(
@@ -675,10 +681,10 @@ class RewardProposal(Base):
     # The score the band was chosen by: the adjusted one when there is one (RW4).
     score: Mapped[Decimal] = mapped_column(Score)
     # The band's values when the proposal was made, and the current values (RWD-7).
-    band_raise_pct: Mapped[Decimal] = mapped_column(Percent)
-    band_bonus_pct: Mapped[Decimal] = mapped_column(Percent)
-    raise_pct: Mapped[Decimal] = mapped_column(Percent)
-    bonus_pct: Mapped[Decimal] = mapped_column(Percent)
+    band_raise_amount: Mapped[int] = mapped_column(Integer)
+    band_bonus_amount: Mapped[int] = mapped_column(Integer)
+    raise_amount: Mapped[int] = mapped_column(Integer)
+    bonus_amount: Mapped[int] = mapped_column(Integer)
     status: Mapped[ProposalStatus] = mapped_column(
         _enum(ProposalStatus, "proposal_status"),
         default=ProposalStatus.proposed,

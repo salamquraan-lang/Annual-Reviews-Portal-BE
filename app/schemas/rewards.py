@@ -3,20 +3,25 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 from app.models import ProposalStatus
 from app.schemas.departments import UtcDateTime
 from app.schemas.participants import DepartmentRef, QueryId, UserRef
-from app.schemas.scoring import Number, PercentIn, Reason, ScoreIn
+from app.schemas.scoring import BonusIn, Number, RaiseIn, Reason, ScoreIn
 
 # ------------------------------------------------------------------- bands
 
 
 class BandCreate(BaseModel):
-    """Body of RWD-2. The minimum is included and the maximum is not, except 5.00 (RW1)."""
+    """Body of RWD-2. The minimum is included and the maximum is not, except 5.00 (RW1).
+
+    Managers and employees in the same band get different amounts, in whole shekels.
+    """
 
     model_config = ConfigDict(extra="forbid")
 
     min_score: ScoreIn = Field(alias="minScore")
     max_score: ScoreIn = Field(alias="maxScore")
-    raise_pct: PercentIn = Field(alias="raisePct")
-    bonus_pct: PercentIn = Field(alias="bonusPct")
+    manager_raise_amount: RaiseIn = Field(alias="managerRaiseAmount")
+    manager_bonus_amount: BonusIn = Field(alias="managerBonusAmount")
+    employee_raise_amount: RaiseIn = Field(alias="employeeRaiseAmount")
+    employee_bonus_amount: BonusIn = Field(alias="employeeBonusAmount")
 
     @model_validator(mode="after")
     def _check_range(self) -> "BandCreate":
@@ -32,10 +37,20 @@ class BandUpdate(BaseModel):
 
     min_score: ScoreIn | None = Field(default=None, alias="minScore")
     max_score: ScoreIn | None = Field(default=None, alias="maxScore")
-    raise_pct: PercentIn | None = Field(default=None, alias="raisePct")
-    bonus_pct: PercentIn | None = Field(default=None, alias="bonusPct")
+    manager_raise_amount: RaiseIn | None = Field(default=None, alias="managerRaiseAmount")
+    manager_bonus_amount: BonusIn | None = Field(default=None, alias="managerBonusAmount")
+    employee_raise_amount: RaiseIn | None = Field(default=None, alias="employeeRaiseAmount")
+    employee_bonus_amount: BonusIn | None = Field(default=None, alias="employeeBonusAmount")
 
-    @field_validator("min_score", "max_score", "raise_pct", "bonus_pct", mode="before")
+    @field_validator(
+        "min_score",
+        "max_score",
+        "manager_raise_amount",
+        "manager_bonus_amount",
+        "employee_raise_amount",
+        "employee_bonus_amount",
+        mode="before",
+    )
     @classmethod
     def _not_null(cls, value: object) -> object:
         if value is None:
@@ -59,8 +74,10 @@ class BandOut(BaseModel):
     cycle_id: int = Field(serialization_alias="cycleId")
     min_score: Number = Field(serialization_alias="minScore")
     max_score: Number = Field(serialization_alias="maxScore")
-    raise_pct: Number = Field(serialization_alias="raisePct")
-    bonus_pct: Number = Field(serialization_alias="bonusPct")
+    manager_raise_amount: int = Field(serialization_alias="managerRaiseAmount")
+    manager_bonus_amount: int = Field(serialization_alias="managerBonusAmount")
+    employee_raise_amount: int = Field(serialization_alias="employeeRaiseAmount")
+    employee_bonus_amount: int = Field(serialization_alias="employeeBonusAmount")
 
 
 class BandProblemOut(BaseModel):
@@ -105,8 +122,8 @@ class ProposalOut(BaseModel):
     department: DepartmentRef
     # The score the band was chosen by: the adjusted one when HR adjusted it (RW4).
     final_score: Number = Field(serialization_alias="finalScore")
-    raise_pct: Number = Field(serialization_alias="raisePct")
-    bonus_pct: Number = Field(serialization_alias="bonusPct")
+    raise_amount: int = Field(serialization_alias="raiseAmount")
+    bonus_amount: int = Field(serialization_alias="bonusAmount")
     status: ProposalStatus
 
 
@@ -120,15 +137,15 @@ class ProposalListResponse(BaseModel):
 
 
 class ProposalBand(BaseModel):
-    """The band the proposal came from, with its values when the proposal was made."""
+    """The band the proposal came from, with the amounts for this person's role when the proposal was made."""
 
     model_config = ConfigDict(populate_by_name=True)
 
     id: int
     min_score: Number = Field(serialization_alias="minScore")
     max_score: Number = Field(serialization_alias="maxScore")
-    raise_pct: Number = Field(serialization_alias="raisePct")
-    bonus_pct: Number = Field(serialization_alias="bonusPct")
+    raise_amount: int = Field(serialization_alias="raiseAmount")
+    bonus_amount: int = Field(serialization_alias="bonusAmount")
 
 
 class ProposalDetail(ProposalOut):
@@ -150,11 +167,11 @@ class ProposalAdjust(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    raise_pct: PercentIn | None = Field(default=None, alias="raisePct")
-    bonus_pct: PercentIn | None = Field(default=None, alias="bonusPct")
+    raise_amount: RaiseIn | None = Field(default=None, alias="raiseAmount")
+    bonus_amount: BonusIn | None = Field(default=None, alias="bonusAmount")
     reason: Reason
 
-    @field_validator("raise_pct", "bonus_pct", mode="before")
+    @field_validator("raise_amount", "bonus_amount", mode="before")
     @classmethod
     def _not_null(cls, value: object) -> object:
         if value is None:
@@ -163,8 +180,8 @@ class ProposalAdjust(BaseModel):
 
     @model_validator(mode="after")
     def _check_values(self) -> "ProposalAdjust":
-        if self.raise_pct is None and self.bonus_pct is None:
-            raise ValueError("Send raisePct, bonusPct or both.")
+        if self.raise_amount is None and self.bonus_amount is None:
+            raise ValueError("Send raiseAmount, bonusAmount or both.")
         return self
 
 

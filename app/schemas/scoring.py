@@ -10,7 +10,7 @@ from app.schemas.question_bank import CriterionRef, CycleRef, clean_text, is_bla
 
 CENT = Decimal("0.01")
 
-# Scores and percentages are exact decimals inside the app and plain JSON numbers outside.
+# Scores are exact decimals inside the app and plain JSON numbers outside.
 Number = Annotated[Decimal, PlainSerializer(float, return_type=float)]
 
 
@@ -33,8 +33,12 @@ def _check_reason(value: str) -> str:
 
 # 1.00 to 5.00, at most 2 decimals. A number, never a number inside a string.
 ScoreIn = Annotated[float, Field(strict=True, ge=1, le=5, allow_inf_nan=False), AfterValidator(to_cents)]
-# 0 or more (RW1), at most 999.99, at most 2 decimals.
-PercentIn = Annotated[float, Field(strict=True, ge=0, le=999.99, allow_inf_nan=False), AfterValidator(to_cents)]
+# Raises and bonuses are whole shekel amounts (RW1), sized to Palestinian IT pay.
+# A raise is added to the monthly salary; a bonus is paid once.
+MAX_RAISE = 3_000
+MAX_BONUS = 20_000
+RaiseIn = Annotated[StrictInt, Field(ge=0, le=MAX_RAISE)]
+BonusIn = Annotated[StrictInt, Field(ge=0, le=MAX_BONUS)]
 Reason = Annotated[str, AfterValidator(_check_reason)]
 # S7: a whole number from 0 to 100.
 WeightIn = Annotated[StrictInt, Field(ge=0, le=100)]
@@ -232,8 +236,8 @@ class CommentOut(BaseModel):
 class RewardOut(BaseModel):
     model_config = ConfigDict(populate_by_name=True)
 
-    raise_pct: Number = Field(serialization_alias="raisePct")
-    bonus_pct: Number = Field(serialization_alias="bonusPct")
+    raise_amount: int = Field(serialization_alias="raiseAmount")
+    bonus_amount: int = Field(serialization_alias="bonusAmount")
 
 
 class MyResultOut(BaseModel):

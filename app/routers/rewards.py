@@ -37,8 +37,10 @@ def _band_out(band) -> BandOut:
         cycle_id=band.cycle_id,
         min_score=band.min_score,
         max_score=band.max_score,
-        raise_pct=band.raise_pct,
-        bonus_pct=band.bonus_pct,
+        manager_raise_amount=band.manager_raise_amount,
+        manager_bonus_amount=band.manager_bonus_amount,
+        employee_raise_amount=band.employee_raise_amount,
+        employee_bonus_amount=band.employee_bonus_amount,
     )
 
 
@@ -49,8 +51,8 @@ def _proposal_out(proposal, user_name: str, department_id: int, department_name:
         user=UserRef(id=proposal.user_id, name=user_name),
         department=DepartmentRef(id=department_id, name=department_name),
         final_score=proposal.score,
-        raise_pct=proposal.raise_pct,
-        bonus_pct=proposal.bonus_pct,
+        raise_amount=proposal.raise_amount,
+        bonus_amount=proposal.bonus_amount,
         status=proposal.status,
     )
 
@@ -64,10 +66,11 @@ def _detail_out(detail: rewards.ProposalDetail) -> ProposalDetail:
             id=detail.band.id,
             min_score=detail.band.min_score,
             max_score=detail.band.max_score,
-            raise_pct=proposal.band_raise_pct,
-            bonus_pct=proposal.band_bonus_pct,
+            raise_amount=proposal.band_raise_amount,
+            bonus_amount=proposal.band_bonus_amount,
         ),
-        adjusted=(proposal.raise_pct, proposal.bonus_pct) != (proposal.band_raise_pct, proposal.band_bonus_pct),
+        adjusted=(proposal.raise_amount, proposal.bonus_amount)
+        != (proposal.band_raise_amount, proposal.band_bonus_amount),
         reason=proposal.reason,
         adjusted_by=(
             None
@@ -98,7 +101,8 @@ def list_bands(db: DbSession, cycle_id: CycleId) -> BandListResponse:
 
 @router.post("/cycles/{cycle_id}/reward-bands", status_code=status.HTTP_201_CREATED)
 def create_band(db: DbSession, cycle_id: CycleId, body: BandCreate, response: Response) -> BandOut:
-    band = rewards.create_band(db, cycle_id, body.min_score, body.max_score, body.raise_pct, body.bonus_pct)  # type: ignore[arg-type]
+    amounts = {name: getattr(body, name) for name in rewards.AMOUNTS}
+    band = rewards.create_band(db, cycle_id, body.min_score, body.max_score, **amounts)  # type: ignore[arg-type]
     response.headers["Location"] = f"/api/reward-bands/{band.id}"
     return _band_out(band)
 
@@ -141,7 +145,7 @@ def get_proposal(db: DbSession, proposal_id: ProposalId) -> ProposalDetail:
 @router.patch("/reward-proposals/{proposal_id}")
 def adjust_proposal(db: DbSession, admin: Admin, proposal_id: ProposalId, body: ProposalAdjust) -> ProposalDetail:
     return _detail_out(
-        rewards.adjust_proposal(db, admin.id, proposal_id, body.reason, body.raise_pct, body.bonus_pct)  # type: ignore[arg-type]
+        rewards.adjust_proposal(db, admin.id, proposal_id, body.reason, body.raise_amount, body.bonus_amount)  # type: ignore[arg-type]
     )
 
 

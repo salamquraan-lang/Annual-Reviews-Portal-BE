@@ -21,6 +21,7 @@ from app.models import (
     Result,
     RewardProposal,
     RewardRule,
+    Role,
     User,
     utcnow,
 )
@@ -122,10 +123,6 @@ def _audit(db: Session, actor_id: int, action: str, table: str, record_id: int, 
     return None
 
 
-def _plain(value: Decimal | None) -> str | None:
-    return None if value is None else str(value)
-
-
 def _bands(db: Session, cycle_id: int) -> list[RewardRule]:
     return list(
         db.scalars(
@@ -175,16 +172,19 @@ def list_bands(db: Session, cycle_id: int) -> BandsView:
     )
 
 
-def create_band(
-    db: Session, cycle_id: int, min_score: Decimal, max_score: Decimal, raise_pct: Decimal, bonus_pct: Decimal
-) -> RewardRule:
-    """RWD-2. Gaps and overlaps are allowed while editing. RWD-1 lists them."""
+# The amount columns of a band, in shekels.
+AMOUNTS = ("manager_raise_amount", "manager_bonus_amount", "employee_raise_amount", "employee_bonus_amount")
+
+
+def create_band(db: Session, cycle_id: int, min_score: Decimal, max_score: Decimal, **amounts: int) -> RewardRule:
+    """RWD-2. Gaps and overlaps are allowed while editing. RWD-1 lists them.
+
+    amounts: every name in AMOUNTS.
+    """
     cycle = _lock_cycle(db, cycle_id)
     _require_bands_editable(cycle)
     _require_range(min_score, max_score)
-    band = RewardRule(
-        cycle_id=cycle.id, min_score=min_score, max_score=max_score, raise_pct=raise_pct, bonus_pct=bonus_pct
-    )
+    band = RewardRule(cycle_id=cycle.id, min_score=min_score, max_score=max_score, **amounts)
     db.add(band)
     db.commit()
     return band
@@ -204,7 +204,7 @@ def _lock_band(db: Session, band_id: int) -> tuple[Cycle, RewardRule]:
     return cycle, band
 
 
-def update_band(db: Session, band_id: int, changes: dict[str, Decimal]) -> RewardRule:
+def update_band(db: Session, band_id: int, changes: dict[str, Decimal | int]) -> RewardRule:
     """RWD-3. Only the fields that are sent change."""
     cycle, band = _lock_band(db, band_id)
     _require_bands_editable(cycle)
@@ -238,12 +238,18 @@ def copy_bands(db: Session, source: Cycle, cycle: Cycle) -> None:
             cycle_id=cycle.id,
             min_score=band.min_score,
             max_score=band.max_score,
-            raise_pct=band.raise_pct,
-            bonus_pct=band.bonus_pct,
+            **{name: getattr(band, name) for name in AMOUNTS},
         )
         for band in _bands(db, source.id)
     )
     db.flush()
+
+
+def amounts_for(band: RewardRule, role: Role) -> tuple[int, int]:
+    """The raise and bonus a person gets from a band: the manager amounts for managers, else the employee ones."""
+    if role == Role.manager:
+        return band.manager_raise_amount, band.manager_bonus_amount
+    return band.employee_raise_amount, band.employee_bonus_amount
 
 
 @dataclass(frozen=True)
@@ -256,12 +262,13 @@ def create_proposals(db: Session, cycle: Cycle) -> list[MissingResult]:
     """RWD-5 and RW4, for services.cycles._create_reward_proposals.
 
     One proposal for each participant with a result, from the band that holds the final score
-    (the adjusted one when HR adjusted it). Returns the participants who have no result (S13).
+    (the adjusted one when HR adjusted it), with the amounts for the person's role at that moment.
+    Returns the participants who have no result (S13).
     The caller has checked the bands (RW2), so every score has a band.
     """
     bands = _bands(db, cycle.id)
     rows = db.execute(
-        select(CycleParticipant.user_id, User.name, Result)
+        select(CycleParticipant.user_id, User.name, User.role, Result)
         .select_from(CycleParticipant)
         .join(User, User.id == CycleParticipant.user_id)
         .outerjoin(
@@ -273,7 +280,7 @@ def create_proposals(db: Session, cycle: Cycle) -> list[MissingResult]:
     existing = set(db.scalars(select(RewardProposal.user_id).where(RewardProposal.cycle_id == cycle.id)).all())
 
     missing = []
-    for user_id, name, result in rows:
+    for user_id, name, role, result in rows:
         if result is None:
             missing.append(MissingResult(user_id, name))
             continue
@@ -284,16 +291,17 @@ def create_proposals(db: Session, cycle: Cycle) -> list[MissingResult]:
         if band is None:
             # Only reachable if the bands were not checked first.
             raise AppError(409, NO_BANDS, f"No reward band holds the score {score}.")
+        raise_amount, bonus_amount = amounts_for(band, role)
         db.add(
             RewardProposal(
                 cycle_id=cycle.id,
                 user_id=user_id,
                 reward_rule_id=band.id,
                 score=score,
-                band_raise_pct=band.raise_pct,
-                band_bonus_pct=band.bonus_pct,
-                raise_pct=band.raise_pct,
-                bonus_pct=band.bonus_pct,
+                band_raise_amount=raise_amount,
+                band_bonus_amount=bonus_amount,
+                raise_amount=raise_amount,
+                bonus_amount=bonus_amount,
                 status=ProposalStatus.proposed,
             )
         )
@@ -430,8 +438,8 @@ def _require_proposed(proposal: RewardProposal) -> None:
 def _values(proposal: RewardProposal) -> dict:
     return {
         "status": proposal.status.value,
-        "raisePct": _plain(proposal.raise_pct),
-        "bonusPct": _plain(proposal.bonus_pct),
+        "raiseAmount": proposal.raise_amount,
+        "bonusAmount": proposal.bonus_amount,
     }
 
 
@@ -440,18 +448,18 @@ def adjust_proposal(
     actor_id: int,
     proposal_id: int,
     reason: str,
-    raise_pct: Decimal | None = None,
-    bonus_pct: Decimal | None = None,
+    raise_amount: int | None = None,
+    bonus_amount: int | None = None,
 ) -> ProposalDetail:
     """RWD-8 and RW6: change the raise or the bonus of a proposed proposal, with a reason."""
     proposal = _lock_proposal(db, proposal_id)
     _require_not_own(proposal, actor_id)
     _require_proposed(proposal)
     old = _values(proposal)
-    if raise_pct is not None:
-        proposal.raise_pct = raise_pct
-    if bonus_pct is not None:
-        proposal.bonus_pct = bonus_pct
+    if raise_amount is not None:
+        proposal.raise_amount = raise_amount
+    if bonus_amount is not None:
+        proposal.bonus_amount = bonus_amount
     proposal.reason = reason
     proposal.adjusted_by = actor_id
     proposal.adjusted_at = utcnow()
