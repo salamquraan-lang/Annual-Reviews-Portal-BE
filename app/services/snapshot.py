@@ -12,12 +12,11 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, aliased
 from sqlalchemy.sql.elements import ColumnElement
 
-from app.errors import AppError
+from app.errors import try_again
 from app.models import Assignment, Cycle, CycleParticipant, ReviewType, User
 
 USER_WITHOUT_DEPARTMENT = "USER_WITHOUT_DEPARTMENT"
 MANAGER_NOT_ACTIVE = "MANAGER_NOT_ACTIVE"
-TRY_AGAIN = "TRY_AGAIN"
 
 MYSQL_BAD_NULL = 1048
 MYSQL_FOREIGN_KEY_FAILS = 1452
@@ -114,9 +113,7 @@ def take_snapshot(
     except IntegrityError as exc:
         db.rollback()
         if _data_changed(exc):
-            raise AppError(
-                409, TRY_AGAIN, "Users changed while the cycle was opening. Try again."
-            ) from None
+            raise try_again("Users changed while the cycle was opening. Try again.") from None
         raise
 
 

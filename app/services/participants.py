@@ -10,12 +10,14 @@ from app.errors import AppError, bad_request, forbidden
 from app.models import (
     Assignment,
     AssignmentStatus,
+    AuditAction,
+    AuditTable,
     CycleParticipant,
     Department,
     ReviewType,
     User,
 )
-from app.services import assignments, cycles, snapshot
+from app.services import assignments, audit, cycles, snapshot
 
 PARTICIPANT_NOT_FOUND = "PARTICIPANT_NOT_FOUND"
 
@@ -132,19 +134,6 @@ def get_participant(
     )
 
 
-def _audit(
-    db: Session,
-    actor_id: int,
-    action: str,
-    table: str,
-    record_id: int,
-    details: dict | None = None,
-) -> None:
-    # TODO(P12): write the audit_log row here, inside the caller's transaction (before
-    # commit). The audit log is cluster 11. Same stub as in services/peers.py.
-    return None
-
-
 def add_participant(
     db: Session, actor_id: int, cycle_id: int, user_id: int
 ) -> ParticipantDetail:
@@ -191,17 +180,16 @@ def add_participant(
 
     # A self review, and a manager and an upward review when there is a manager.
     created = 1 if user.manager_id is None else 3
-    _audit(
+    audit.record(
         db,
-        actor_id,
-        "add_participant",
-        "cycle_participants",
-        user_id,
-        {
-            "cycle_id": cycle_id,
-            "department_id": user.department_id,
-            "manager_id": user.manager_id,
-            "assignments": created,
+        actor_id=actor_id,
+        table=AuditTable.cycle_participants,
+        record=(cycle_id, user_id),
+        action=AuditAction.add,
+        new={
+            "departmentId": user.department_id,
+            "managerId": user.manager_id,
+            "assignmentCount": created,
         },
     )
     db.commit()
@@ -332,19 +320,38 @@ def refresh_participant(
     created_ids = [assignment.id for assignment in created]
     removed_ids = [row["assignment_id"] for row in removed]
 
-    _audit(
+    # P12, D10: the row names the reviewers that were removed and added, so the person and
+    # both managers cannot read it. Only the fields that changed are in it (L2).
+    old_values: dict = {}
+    new_values: dict = {}
+    if department_changed:
+        old_values["departmentId"] = old_department_id
+        new_values["departmentId"] = new_department_id
+    if manager_changed:
+        old_values["managerId"] = old_manager_id
+        new_values["managerId"] = new_manager_id
+        new_values["createdAssignmentIds"] = created_ids
+        new_values["removedAssignments"] = [
+            {
+                "assignmentId": row["assignment_id"],
+                "reviewType": row["review_type"],
+                "status": row["status"],
+                "reviewerId": row["reviewer"]["id"],
+                "revieweeId": row["reviewee"]["id"],
+            }
+            for row in removed
+        ]
+    audit.record(
         db,
-        actor_id,
-        "refresh_participant",
-        "cycle_participants",
-        user_id,
-        {
-            "cycle_id": cycle_id,
-            "department": [old_department_id, new_department_id],
-            "manager": [old_manager_id, new_manager_id],
-            "created_assignment_ids": created_ids,
-            "removed": removed,
-        },
+        actor_id=actor_id,
+        table=AuditTable.cycle_participants,
+        record=(cycle_id, user_id),
+        action=AuditAction.refresh,
+        old=old_values,
+        new=new_values,
+        hidden_from=(user_id, old_manager_id, new_manager_id)
+        if manager_changed
+        else (),
     )
     db.commit()
     return RefreshResult(

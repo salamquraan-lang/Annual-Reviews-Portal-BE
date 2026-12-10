@@ -4,9 +4,16 @@ from typing import Any
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
+from sqlalchemy.exc import OperationalError
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 logger = logging.getLogger(__name__)
+
+# One code for "the request lost a race and can be sent again".
+TRY_AGAIN = "TRY_AGAIN"
+
+# MySQL error numbers. 1213 is a deadlock. 1205 is a row lock that was waited for too long.
+RETRYABLE_MYSQL_ERRORS = (1213, 1205)
 
 
 class AppError(Exception):
@@ -35,6 +42,10 @@ def forbidden(code: str = "FORBIDDEN", message: str = "You are not allowed to do
 
 def not_found(message: str = "Not found.") -> AppError:
     return AppError(404, "NOT_FOUND", message)
+
+
+def try_again(message: str = "Other changes are being saved at the same time. Try again.") -> AppError:
+    return AppError(409, TRY_AGAIN, message)
 
 
 def error_response(err: AppError) -> JSONResponse:
@@ -80,3 +91,12 @@ def register_error_handlers(app: FastAPI) -> None:
     async def handle_unexpected(_request: Request, exc: Exception) -> JSONResponse:
         logger.exception("Unhandled error", exc_info=exc)
         return error_response(AppError(500, "INTERNAL_ERROR", "Something went wrong."))
+
+    @app.exception_handler(OperationalError)
+    async def handle_database_error(request: Request, exc: OperationalError) -> JSONResponse:
+        # A deadlock or a lock timeout is a lost race, not a bug. The database has already
+        # undone the work, and the session is rolled back when the request ends.
+        code = exc.orig.args[0] if exc.orig is not None and exc.orig.args else None
+        if code in RETRYABLE_MYSQL_ERRORS:
+            return error_response(try_again())
+        return await handle_unexpected(request, exc)

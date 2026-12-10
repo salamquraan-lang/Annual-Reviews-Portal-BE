@@ -2,8 +2,11 @@ import enum
 from datetime import UTC, date, datetime
 from decimal import Decimal
 
+# test
 from sqlalchemy import (
     CHAR,
+    JSON,
+    BigInteger,
     Boolean,
     CheckConstraint,
     Computed,
@@ -517,6 +520,137 @@ class Answer(Base):
         Timestamp, default=utcnow, onupdate=utcnow
     )
 
+
+# --------------------------------------------------------- audit log (cluster 11)
+
+
+class AuditTable(enum.StrEnum):
+    """The tables an audit row can be about (L4). The column is VARCHAR, not ENUM.
+
+    A new table means one new member here. A MySQL ENUM would need an ALTER TABLE for
+    every new value. On a table that only grows, that can rebuild millions of rows.
+    """
+
+    users = "users"
+    departments = "departments"
+    cycles = "cycles"
+    criteria = "criteria"
+    questions = "questions"
+    cycle_participants = "cycle_participants"
+    assignments = "assignments"
+    score_weights = "score_weights"
+    results = "results"
+    reward_proposals = "reward_proposals"
+
+
+class AuditAction(enum.StrEnum):
+    """What happened. services/audit.py says which action fits which table."""
+
+    create = "create"
+    update = "update"
+    delete = "delete"
+    rename = "rename"
+    move = "move"
+    deactivate = "deactivate"
+    reactivate = "reactivate"
+    move_users = "move_users"
+    change_end_date = "change_end_date"
+    open = "open"
+    close = "close"
+    reopen = "reopen"
+    finalize = "finalize"
+    archive = "archive"
+    unarchive = "unarchive"
+    add = "add"
+    refresh = "refresh"
+    add_peer = "add_peer"
+    remove_peer = "remove_peer"
+    submit = "submit"
+    adjust = "adjust"
+    approve = "approve"
+    reject = "reject"
+    reverse = "reverse"
+    change_role = "change_role"
+    change_manager = "change_manager"
+    reset_password = "reset_password"
+
+
+class AuditLog(Base):
+    """One change to one record (L2). Rows are only added (L1).
+
+    Triggers made by migration 0007 refuse every UPDATE and DELETE on this table. The
+    foreign key to users is RESTRICT on both actions. InnoDB runs a cascade without
+    firing triggers, so a CASCADE here would change audit rows past the triggers.
+    """
+
+    __tablename__ = "audit_log"
+    __table_args__ = (
+        # AUD-3: the history of one record, in order.
+        Index("audit_log_record_idx", "table_name", "record_key", "id"),
+        # AUD-2: filter by who made the change. It also serves the foreign key.
+        Index("audit_log_actor_id_idx", "actor_id", "id"),
+        # AUD-2: filter by date range.
+        Index("audit_log_created_at_idx", "created_at", "id"),
+        # The rows that one change wrote together.
+        Index("audit_log_change_id_idx", "change_id"),
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    created_at: Mapped[datetime] = mapped_column(Timestamp, default=utcnow)
+    # L3: every row names a user. Users are never deleted (U2), so the key always holds.
+    actor_id: Mapped[int] = mapped_column(
+        ForeignKey(
+            "users.id",
+            name="audit_log_actor_id_fkey",
+            ondelete="RESTRICT",
+            onupdate="RESTRICT",
+        )
+    )
+    table_name: Mapped[str] = mapped_column(String(64))
+    # The record's primary key as text: "12", or "12:34" for a two-column key.
+    record_key: Mapped[str] = mapped_column(String(64))
+    action: Mapped[str] = mapped_column(String(64))
+    # Only the fields that changed. A reason, when there is one, is in new_values (L2).
+    old_values: Mapped[dict | None] = mapped_column(JSON)
+    new_values: Mapped[dict | None] = mapped_column(JSON)
+    # The same value on every row written by one transaction, such as opening a cycle
+    # and the questions it archived.
+    change_id: Mapped[str] = mapped_column(CHAR(32))
+
+    hidden_from: Mapped[list["AuditLogHidden"]] = relationship(
+        lazy="raise", passive_deletes="all"
+    )
+
+
+class AuditLogHidden(Base):
+    """A person who must not read one audit row (V4, V6).
+
+    Some rows name who writes a peer or upward review about someone. That someone may be
+    an admin, and an admin reads the log. Each row here hides one audit row from one
+    person. Rows are only added, like the audit rows themselves.
+    """
+
+    __tablename__ = "audit_log_hidden_from"
+    __table_args__ = (Index("audit_log_hidden_from_user_id_idx", "user_id"),)
+
+    audit_log_id: Mapped[int] = mapped_column(
+        ForeignKey(
+            "audit_log.id",
+            name="audit_log_hidden_from_audit_log_id_fkey",
+            ondelete="RESTRICT",
+            onupdate="RESTRICT",
+        ),
+        primary_key=True,
+    )
+    user_id: Mapped[int] = mapped_column(
+        ForeignKey(
+            "users.id",
+            name="audit_log_hidden_from_user_id_fkey",
+            ondelete="RESTRICT",
+            onupdate="RESTRICT",
+        ),
+        primary_key=True,
+    )
 
 # ------------------------------------------------------ scoring and rewards (clusters 9, 10)
 

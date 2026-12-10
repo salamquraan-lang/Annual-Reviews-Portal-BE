@@ -8,6 +8,8 @@ from sqlalchemy.orm import Session
 
 from app.errors import AppError, bad_request
 from app.models import (
+    AuditAction,
+    AuditTable,
     Criterion,
     Cycle,
     CycleStatus,
@@ -17,7 +19,7 @@ from app.models import (
     TemplateQuestion,
     utcnow,
 )
-from app.services import templates
+from app.services import audit, templates
 
 # Error codes. Message text lives next to the line that raises it.
 CRITERION_NOT_FOUND = "CRITERION_NOT_FOUND"
@@ -271,7 +273,14 @@ def create_criterion(db: Session, actor_id: int, name: str, description: str | N
     criterion = Criterion(name=name, name_key=name_key(name), description=description)
     db.add(criterion)
     _flush_criterion(db)
-    _audit(db, actor_id, "create", "criteria", criterion.id, {"name": name, "description": description})
+    audit.record(
+        db,
+        actor_id=actor_id,
+        table=AuditTable.criteria,
+        record=criterion.id,
+        action=AuditAction.create,
+        new={"name": name, "description": description},
+    )
     db.commit()
     return criterion
 
@@ -297,7 +306,15 @@ def update_criterion(db: Session, actor_id: int, criterion_id: int, changes: Cri
         setattr(criterion, key, value)
     criterion.name_key = name_key(criterion.name)
     _flush_criterion(db)
-    _audit(db, actor_id, "update", "criteria", criterion.id, {"from": old, "to": new})
+    audit.record(
+        db,
+        actor_id=actor_id,
+        table=AuditTable.criteria,
+        record=criterion.id,
+        action=AuditAction.update,
+        old=old,
+        new=new,
+    )
     db.commit()
     return criterion
 
@@ -314,7 +331,14 @@ def delete_criterion(db: Session, actor_id: int, criterion_id: int) -> None:
     details = {"name": criterion.name, "description": criterion.description}
     db.delete(criterion)
     db.flush()
-    _audit(db, actor_id, "delete", "criteria", criterion_id, details)
+    audit.record(
+        db,
+        actor_id=actor_id,
+        table=AuditTable.criteria,
+        record=criterion_id,
+        action=AuditAction.delete,
+        old=details,
+    )
     db.commit()
 
 
@@ -394,13 +418,13 @@ def create_question(db: Session, actor_id: int, criterion_id: int, text: str, ki
     question = Question(criterion_id=criterion_id, text=text, kind=kind)
     db.add(question)
     db.flush()
-    _audit(
+    audit.record(
         db,
-        actor_id,
-        "create",
-        "questions",
-        question.id,
-        {"criterion_id": criterion_id, "text": text, "kind": kind.value},
+        actor_id=actor_id,
+        table=AuditTable.questions,
+        record=question.id,
+        action=AuditAction.create,
+        new={"criterionId": criterion_id, "text": text, "kind": kind},
     )
     db.commit()
     return _detail(db, question)
@@ -430,7 +454,15 @@ def update_question(db: Session, actor_id: int, question_id: int, changes: Quest
     if "criterion_id" in new or "kind" in new:
         # Q5: the change shows in every draft template that uses the question.
         templates.sync_question_change(db, question, criterion_changed="criterion_id" in new)
-    _audit(db, actor_id, "update", "questions", question.id, {"from": _plain(old), "to": _plain(new)})
+    audit.record(
+        db,
+        actor_id=actor_id,
+        table=AuditTable.questions,
+        record=question.id,
+        action=AuditAction.update,
+        old=_plain(old),
+        new=_plain(new),
+    )
     db.commit()
     return _detail(db, question)
 
@@ -456,13 +488,18 @@ def copy_question(db: Session, actor_id: int, question_id: int, changes: Questio
     )
     db.add(copy)
     db.flush()
-    _audit(
+    audit.record(
         db,
-        actor_id,
-        "create",
-        "questions",
-        copy.id,
-        {"criterion_id": copy.criterion_id, "text": copy.text, "kind": copy.kind.value, "copied_from_id": source.id},
+        actor_id=actor_id,
+        table=AuditTable.questions,
+        record=copy.id,
+        action=AuditAction.create,
+        new={
+            "criterionId": copy.criterion_id,
+            "text": copy.text,
+            "kind": copy.kind,
+            "copiedFromId": source.id,
+        },
     )
     db.commit()
     return _detail(db, copy)
@@ -474,10 +511,21 @@ def delete_question(db: Session, actor_id: int, question_id: int) -> None:
     if _is_used(db, question_id):
         raise AppError(409, QUESTION_IN_USE, "A template uses this question, so it cannot be deleted.")
 
-    details = {"criterion_id": question.criterion_id, "text": question.text, "kind": question.kind.value}
+    details = {
+        "criterionId": question.criterion_id,
+        "text": question.text,
+        "kind": question.kind,
+    }
     db.execute(delete(Question).where(Question.id == question_id))
     db.flush()
-    _audit(db, actor_id, "delete", "questions", question_id, details)
+    audit.record(
+        db,
+        actor_id=actor_id,
+        table=AuditTable.questions,
+        record=question_id,
+        action=AuditAction.delete,
+        old=details,
+    )
     db.commit()
 
 
@@ -497,7 +545,15 @@ def archive_question(db: Session, actor_id: int, question_id: int) -> QuestionDe
     if question.archived_at is None:
         question.archived_at = _now_ms()
         db.flush()
-        _audit(db, actor_id, "archive", "questions", question.id)
+        audit.record(
+            db,
+            actor_id=actor_id,
+            table=AuditTable.questions,
+            record=question.id,
+            action=AuditAction.archive,
+            old={"archived": False},
+            new={"archived": True},
+        )
         db.commit()
     return _detail(db, question)
 
@@ -507,7 +563,15 @@ def unarchive_question(db: Session, actor_id: int, question_id: int) -> Question
     if question.archived_at is not None:
         question.archived_at = None
         db.flush()
-        _audit(db, actor_id, "unarchive", "questions", question.id)
+        audit.record(
+            db,
+            actor_id=actor_id,
+            table=AuditTable.questions,
+            record=question.id,
+            action=AuditAction.unarchive,
+            old={"archived": True},
+            new={"archived": False},
+        )
         db.commit()
     return _detail(db, question)
 
@@ -563,29 +627,29 @@ def archive_unused_questions(db: Session, cycle: Cycle, actor_id: int) -> list[i
     for question in questions:
         question.archived_at = now
         # Q8: one audit row per question, under the admin who opened the cycle.
-        _audit(
+        audit.record(
             db,
-            actor_id,
-            "archive",
-            "questions",
-            question.id,
-            {"reason": AUTO_ARCHIVE_REASON, "cycle_id": cycle.id},
+            actor_id=actor_id,
+            table=AuditTable.questions,
+            record=question.id,
+            action=AuditAction.archive,
+            old={"archived": False},
+            new={"archived": True, "cycleId": cycle.id},
+            reason=AUTO_ARCHIVE_REASON,
         )
     db.flush()
     return [question.id for question in questions]
 
 
-# ------------------------------------------------------------------ hooks
+# ------------------------------------------------------------------ audit
+
+
+_AUDIT_KEYS = {"criterion_id": "criterionId"}
 
 
 def _plain(values: dict) -> dict:
-    """Turn enums into plain values, so an audit row can store them as JSON."""
-    return {key: value.value if isinstance(value, QuestionKind) else value for key, value in values.items()}
-
-
-def _audit(
-    db: Session, actor_id: int, action: str, table: str, record_id: int, details: dict | None = None
-) -> None:
-    # TODO(Q8): write the audit_log row here, inside the caller's transaction (before commit).
-    # The audit log is cluster 11. Same stub as in services/departments.py and services/cycles.py.
-    return None
+    """Turn enums into plain values and the keys into the audit log's names (camelCase)."""
+    return {
+        _AUDIT_KEYS.get(key, key): value.value if isinstance(value, QuestionKind) else value
+        for key, value in values.items()
+    }
