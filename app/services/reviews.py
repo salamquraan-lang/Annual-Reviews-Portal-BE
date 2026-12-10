@@ -10,6 +10,8 @@ from app.models import (
     Answer,
     Assignment,
     AssignmentStatus,
+    AuditAction,
+    AuditTable,
     Criterion,
     Cycle,
     CycleParticipant,
@@ -23,7 +25,7 @@ from app.models import (
     User,
     utcnow,
 )
-from app.services import assignments, cycles, templates
+from app.services import assignments, audit, cycles, templates
 
 ASSIGNMENT_NOT_FOUND = "ASSIGNMENT_NOT_FOUND"
 ASSIGNMENT_SUBMITTED = "ASSIGNMENT_SUBMITTED"
@@ -377,7 +379,20 @@ def submit(db: Session, caller: User, assignment_id: int) -> ReviewForm:
         )
 
     # W8, W11: no end-date check. The review is overdue, not refused.
+    previous = assignment.status
     assignment.status = AssignmentStatus.submitted
     assignment.submitted_at = utcnow()
+    # L4: a submit is logged, a draft save is not (L5). The row holds the status and a
+    # count, never an answer (L6). It names the reviewer, so the reviewee cannot read it (D10).
+    audit.record(
+        db,
+        actor_id=caller.id,
+        table=AuditTable.assignments,
+        record=assignment.id,
+        action=AuditAction.submit,
+        old={"status": previous},
+        new={"status": AssignmentStatus.submitted, "ratedQuestionCount": len(rated)},
+        hidden_from=(assignment.reviewee_id,),
+    )
     db.commit()
     return _build_form(db, caller, assignment, cycle)
