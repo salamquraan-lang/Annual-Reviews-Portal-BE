@@ -14,13 +14,15 @@ from app.errors import AppError, bad_request, forbidden
 from app.models import (
     Assignment,
     AssignmentStatus,
+    AuditAction,
+    AuditTable,
     CycleParticipant,
     Department,
     ReviewType,
     Role,
     User,
 )
-from app.services import cycles
+from app.services import audit, cycles
 
 PARTICIPANT_NOT_FOUND = "PARTICIPANT_NOT_FOUND"
 TEAM_MEMBER_NOT_FOUND = "TEAM_MEMBER_NOT_FOUND"
@@ -83,29 +85,31 @@ def _reviewee(
     return participant
 
 
-def _audit(
-    db: Session,
-    actor_id: int,
-    action: str,
-    table: str,
-    record_id: int,
-    details: dict | None = None,
-) -> None:
-    # TODO(P12): write the audit_log row here, inside the caller's transaction (before
-    # commit). The audit log is cluster 11. Same stub as in services/templates.py.
-    return None
-
-
 def _audit_if_admin(
     db: Session,
     caller: User,
-    action: str,
-    record_id: int,
-    details: dict,
+    action: AuditAction,
+    cycle_id: int,
+    reviewee_id: int,
+    *,
+    old: dict | None = None,
+    new: dict | None = None,
 ) -> None:
     # P12: only an admin's change is audited. A manager's is not.
-    if caller.role == Role.admin:
-        _audit(db, caller.id, action, "assignments", record_id, details)
+    # The record is the reviewee, so their history shows every change to their peer
+    # list. The row names a reviewer, so the reviewee cannot read it (D10).
+    if caller.role != Role.admin:
+        return
+    audit.record(
+        db,
+        actor_id=caller.id,
+        table=AuditTable.cycle_participants,
+        record=(cycle_id, reviewee_id),
+        action=action,
+        old=old,
+        new=new,
+        hidden_from=(reviewee_id,),
+    )
 
 
 # ------------------------------------------------------------------ reads
@@ -309,9 +313,10 @@ def add_peer(
     _audit_if_admin(
         db,
         caller,
-        "add_peer",
-        assignment.id,
-        {"cycle_id": cycle_id, "reviewee_id": user_id, "peer_id": peer_id},
+        AuditAction.add_peer,
+        cycle_id,
+        user_id,
+        new={"assignmentId": assignment.id, "peerId": peer_id},
     )
     db.commit()
     return _peer_list(db, cycle_id, user_id)
@@ -341,7 +346,7 @@ def remove_peer(
         raise AppError(409, PEER_REVIEW_SUBMITTED, "This peer has already submitted.")
 
     assignment_id = assignment.id
-    discarded_draft = assignment.status == AssignmentStatus.draft
+    old_status = assignment.status
     # The database removes the answers of the assignment (ON DELETE CASCADE).
     db.delete(assignment)
     db.flush()
@@ -349,13 +354,13 @@ def remove_peer(
     _audit_if_admin(
         db,
         caller,
-        "remove_peer",
-        assignment_id,
-        {
-            "cycle_id": cycle_id,
-            "reviewee_id": user_id,
-            "peer_id": peer_id,
-            "discarded_draft": discarded_draft,
+        AuditAction.remove_peer,
+        cycle_id,
+        user_id,
+        old={
+            "assignmentId": assignment_id,
+            "peerId": peer_id,
+            "status": old_status,
         },
     )
     db.commit()
