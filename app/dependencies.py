@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session
 from app.database import get_db
 from app.errors import forbidden, unauthorized
 from app.mailer import Mailer
-from app.models import Role, User
+from app.models import RefreshToken, Role, User
 from app.security import decode_access_token
 
 DbSession = Annotated[Session, Depends(get_db)]
@@ -30,7 +30,17 @@ def optional_auth(db: DbSession, credentials: Credentials) -> User | None:
     if payload is None:
         return None
     user = db.get(User, int(payload["sub"]))
-    return user if user is not None and user.is_active else None
+    if user is None or not user.is_active:
+        return None
+    # A token tied to a login session stops working as soon as that session is ended (logout on that
+    # device, "log out of all devices", a password change or reset). Tokens without a session id are
+    # accepted: only older code issued them, and they expire within the access token lifetime.
+    if "sid" in payload:
+        sid = payload["sid"]
+        session = db.get(RefreshToken, sid) if type(sid) is int else None
+        if session is None or session.user_id != user.id:
+            return None
+    return user
 
 
 def require_auth(allow_pending_password_change: bool = False) -> Callable[..., User]:

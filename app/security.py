@@ -26,7 +26,9 @@ def verify_password(plain: str, password_hash: str | None) -> bool:
     return ok and password_hash is not None and not too_long
 
 
-def create_access_token(user_id: int, role: Role) -> str:
+def create_access_token(user_id: int, role: Role, session_id: int | None = None) -> str:
+    """session_id is the id of the refresh token row (the login session) the token belongs to. Requests made
+    with the token are refused once that session is gone, so logging out other devices takes effect at once."""
     settings = get_settings()
     now = datetime.now(UTC)
     payload = {
@@ -35,6 +37,8 @@ def create_access_token(user_id: int, role: Role) -> str:
         "iat": now,
         "exp": now + timedelta(minutes=settings.access_token_ttl_minutes),
     }
+    if session_id is not None:
+        payload["sid"] = session_id
     return jwt.encode(payload, settings.jwt_access_secret, algorithm="HS256")
 
 

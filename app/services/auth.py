@@ -36,17 +36,16 @@ def _create_session(db: Session, user: User, user_agent: str | None) -> AuthSess
     settings = get_settings()
     refresh_token = random_token()
     expires_at = utcnow() + timedelta(days=settings.refresh_token_ttl_days)
-    db.add(
-        RefreshToken(
-            user_id=user.id,
-            token_hash=hash_token(refresh_token),
-            user_agent=(user_agent or "")[:255] or None,
-            expires_at=expires_at,
-        )
+    row = RefreshToken(
+        user_id=user.id,
+        token_hash=hash_token(refresh_token),
+        user_agent=(user_agent or "")[:255] or None,
+        expires_at=expires_at,
     )
+    db.add(row)
     db.commit()
     return AuthSession(
-        access_token=create_access_token(user.id, user.role),
+        access_token=create_access_token(user.id, user.role, row.id),
         refresh_token=refresh_token,
         refresh_expires_at=expires_at,
         must_change_password=user.must_change_password,
@@ -164,13 +163,24 @@ def refresh(db: Session, refresh_token: str | None, user_agent: str | None) -> A
         raise unauthorized(SESSION_EXPIRED)
 
     user = row.user
-    expired = row.expires_at <= utcnow()
-    db.delete(row)
-    db.commit()
-
-    if expired or not user.is_active:
+    if row.expires_at <= utcnow() or not user.is_active:
+        db.delete(row)
+        db.commit()
         raise unauthorized(SESSION_EXPIRED)
-    return _create_session(db, user, user_agent)
+
+    # The session keeps its row (and so its id, which access tokens carry); only the token in it changes.
+    settings = get_settings()
+    new_token = random_token()
+    row.token_hash = hash_token(new_token)
+    row.expires_at = utcnow() + timedelta(days=settings.refresh_token_ttl_days)
+    row.user_agent = (user_agent or "")[:255] or None
+    db.commit()
+    return AuthSession(
+        access_token=create_access_token(user.id, user.role, row.id),
+        refresh_token=new_token,
+        refresh_expires_at=row.expires_at,
+        must_change_password=user.must_change_password,
+    )
 
 
 def logout(db: Session, refresh_token: str | None) -> None:
