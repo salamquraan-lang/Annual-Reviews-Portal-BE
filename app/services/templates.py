@@ -6,6 +6,8 @@ from sqlalchemy.orm import Session
 
 from app.errors import AppError, bad_request, try_again
 from app.models import (
+    AuditAction,
+    AuditTable,
     Criterion,
     Cycle,
     CycleStatus,
@@ -15,6 +17,7 @@ from app.models import (
     Template,
     TemplateQuestion,
 )
+from app.services import audit
 
 # Error codes. Message text lives next to the line that raises it.
 TEMPLATE_NOT_FOUND = "TEMPLATE_NOT_FOUND"
@@ -225,7 +228,15 @@ def _unarchive(db: Session, actor_id: int, question: Question, template: Templat
     # Q10: adding an archived question to a template unarchives it. Q8: that writes an audit row.
     if question.archived_at is not None:
         question.archived_at = None
-        _audit(db, actor_id, "unarchive", "questions", question.id, {"added_to_template_id": template.id})
+        audit.record(
+            db,
+            actor_id=actor_id,
+            table=AuditTable.questions,
+            record=question.id,
+            action=AuditAction.unarchive,
+            old={"archived": True},
+            new={"archived": False, "templateId": template.id},
+        )
 
 
 def _find(links: list[TemplateQuestion], question_id: int) -> TemplateQuestion:
@@ -554,14 +565,3 @@ def readiness_problems(db: Session, cycle: Cycle) -> list[TemplateProblem]:
                 TemplateProblem(TEMPLATE_NO_RATING_QUESTION, f"The {label} template has no rating question.")
             )
     return problems
-
-
-# ------------------------------------------------------------------ hooks
-
-
-def _audit(
-    db: Session, actor_id: int, action: str, table: str, record_id: int, details: dict | None = None
-) -> None:
-    # TODO(Q8): write the audit_log row here, inside the caller's transaction (before commit).
-    # The audit log is cluster 11. Same stub as in services/question_bank.py.
-    return None
