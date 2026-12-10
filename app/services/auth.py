@@ -124,6 +124,12 @@ def signup(db: Session, mailer: Mailer, name: str, email: str, password: str) ->
             return
         _send_verification_email(db, mailer, user)
     elif existing.is_active and existing.email_verified_at is None:
+        # The newest signup wins. Nobody has proved they own this email yet, so a stranger who
+        # signed up first must not keep their password. The new link also cancels the older ones,
+        # so the only link that works is the one that goes with this password.
+        existing.name = name
+        existing.password_hash = password_hash
+        db.commit()
         _send_verification_email(db, mailer, existing)
 
 

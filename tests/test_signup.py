@@ -5,6 +5,7 @@ from sqlalchemy import select
 
 from app.models import AuthToken, AuthTokenType, User, utcnow
 from app.security import hash_token
+from tests.conftest import PASSWORD, login
 
 SIGNUP_MESSAGE = "If this email can be used, we have sent a verification link to it. Check your inbox."
 
@@ -80,6 +81,39 @@ class TestSignup:
         assert res.status_code == 202
         assert len(db.scalars(select(User)).all()) == 1
         assert len(mailer.sent) == 1
+
+    def test_a_new_signup_on_an_unverified_account_replaces_its_name_and_password(self, client, db, mailer):
+        signup(client, name="First Person", password="FirstPass1")
+
+        signup(client, name="Second Person", password="SecondPass2")
+
+        db.expire_all()
+        user = db.scalar(select(User))
+        assert user.name == "Second Person"
+        assert bcrypt.checkpw(b"SecondPass2", user.password_hash.encode())
+        assert not bcrypt.checkpw(b"FirstPass1", user.password_hash.encode())
+
+    def test_someone_who_signed_up_first_with_your_email_cannot_keep_access(self, client, mailer):
+        signup(client, name="Stranger", password="Stranger123")
+        strangers_link = mailer.token("verify-email", 0)
+        signup(client, name="Owner", password="OwnerPass123")
+
+        assert client.post("/api/auth/verify-email", json={"token": strangers_link}).status_code == 400
+        res = client.post("/api/auth/verify-email", json={"token": mailer.token("verify-email")})
+
+        assert res.status_code == 200
+        assert login(client, "new@example.test", "OwnerPass123").status_code == 200
+        assert login(client, "new@example.test", "Stranger123").status_code == 401
+
+    def test_a_verified_account_keeps_its_name_and_password(self, client, db, make_user):
+        make_user(email="taken@example.test", name="Real Owner")
+
+        signup(client, email="taken@example.test", name="Stranger", password="Stranger123")
+
+        db.expire_all()
+        assert db.scalar(select(User)).name == "Real Owner"
+        assert login(client, "taken@example.test", PASSWORD).status_code == 200
+        assert login(client, "taken@example.test", "Stranger123").status_code == 401
 
     def test_a_new_link_replaces_older_unused_links(self, client, db, mailer, make_user):
         make_user(email_verified_at=None)
