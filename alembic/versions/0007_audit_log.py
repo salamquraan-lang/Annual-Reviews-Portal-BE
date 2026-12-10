@@ -1,7 +1,7 @@
 """Audit log: audit_log, audit_log_hidden_from, and their append-only triggers
 
 Revision ID: 0007_audit_log
-Revises: 0005_participants_assignments
+Revises: 0007_reward_amounts
 Create Date: 2026-12-09
 
 The order with 0006_scoring_rewards (Anas's branch): this file is numbered 0007 because
@@ -18,7 +18,7 @@ from sqlalchemy.dialects import mysql
 from alembic import op
 
 revision: str = "0007_audit_log"
-down_revision: str | None = "0005_participants_assignments"
+down_revision: str | None = "0007_reward_amounts"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
