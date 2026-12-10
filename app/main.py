@@ -10,6 +10,7 @@ from app.mailer import Mailer, create_mailer
 from app.rate_limit import rate_limit_middleware
 from app.routers import (
     assignments,
+    audit,
     auth,
     cycles,
     departments,
@@ -64,6 +65,7 @@ def create_app(mailer: Mailer | None = None) -> FastAPI:
     app.include_router(my_work.router)
     app.include_router(peers.router)
     app.include_router(reviews.router)
+    app.include_router(audit.router)
     return app
 
 
