@@ -148,6 +148,16 @@ class TestLogout:
     def test_succeeds_without_a_session(self, client):
         assert client.post("/api/auth/logout").status_code == 204
 
+    def test_clears_the_cookie_with_the_attributes_it_was_set_with(self, client, employee):
+        login(client)
+
+        cookie = client.post("/api/auth/logout").headers["set-cookie"].lower()
+
+        assert "max-age=0" in cookie
+        assert "samesite=strict" in cookie
+        assert "httponly" in cookie
+        assert "path=/api/auth" in cookie
+
 
 class TestLogoutAll:
     def test_requires_a_logged_in_user(self, client):

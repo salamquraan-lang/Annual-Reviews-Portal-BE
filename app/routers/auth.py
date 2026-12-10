@@ -42,7 +42,10 @@ def _set_refresh_cookie(response: Response, session: auth.AuthSession) -> None:
 
 
 def _clear_refresh_cookie(response: Response) -> None:
-    response.delete_cookie(REFRESH_COOKIE, path=COOKIE_PATH)
+    # Cleared with the same attributes it was set with, so browsers treat it as the same cookie.
+    response.delete_cookie(
+        REFRESH_COOKIE, path=COOKIE_PATH, httponly=True, secure=get_settings().is_production, samesite="strict"
+    )
 
 
 def _session_body(session: auth.AuthSession) -> SessionResponse:
