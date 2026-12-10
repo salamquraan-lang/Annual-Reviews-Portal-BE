@@ -6,7 +6,8 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.errors import AppError, bad_request
-from app.models import Department, User
+from app.models import AuditAction, AuditTable, Department, User
+from app.services import audit
 
 # Error codes. Message text lives next to the line that raises it.
 NOT_FOUND = "DEPARTMENT_NOT_FOUND"
@@ -107,12 +108,6 @@ def _would_loop(db: Session, department_id: int, new_parent_id: int) -> bool:
     return False
 
 
-def _audit(db: Session, actor_id: int, action: str, department_id: int, details: dict | None = None) -> None:
-    # TODO(D10): write the audit_log row here, inside the caller's transaction (before commit).
-    # Do not merge this branch until this is done.
-    return None
-
-
 # ------------------------------------------------------------------ reads
 
 
@@ -207,7 +202,14 @@ def create_department(db: Session, actor_id: int, name: str, parent_id: int | No
     department = Department(name=name, parent_id=parent_id)
     db.add(department)
     _flush(db)
-    _audit(db, actor_id, "create", department.id, {"name": name, "parent_id": parent_id})
+    audit.record(
+        db,
+        actor_id=actor_id,
+        table=AuditTable.departments,
+        record=department.id,
+        action=AuditAction.create,
+        new={"name": name, "parentId": parent_id},
+    )
     db.commit()
     return department
 
@@ -251,7 +253,15 @@ def _apply_rename(db: Session, actor_id: int, department: Department, name: str)
     old_name = department.name
     department.name = name
     _flush(db)
-    _audit(db, actor_id, "rename", department.id, {"from": old_name, "to": name})
+    audit.record(
+        db,
+        actor_id=actor_id,
+        table=AuditTable.departments,
+        record=department.id,
+        action=AuditAction.rename,
+        old={"name": old_name},
+        new={"name": name},
+    )
 
 def change_department_parent(db: Session, actor_id: int, department_id: int, parent_id: int | None) -> Department:
     ids = [department_id] if parent_id is None else [department_id, parent_id]
@@ -276,7 +286,15 @@ def change_department_parent(db: Session, actor_id: int, department_id: int, par
     old_parent_id = department.parent_id
     department.parent_id = parent_id
     _flush(db)
-    _audit(db, actor_id, "move", department.id, {"from_parent_id": old_parent_id, "to_parent_id": parent_id})
+    audit.record(
+        db,
+        actor_id=actor_id,
+        table=AuditTable.departments,
+        record=department.id,
+        action=AuditAction.move,
+        old={"parentId": old_parent_id},
+        new={"parentId": parent_id},
+    )
     db.commit()
     return department
 
@@ -304,7 +322,15 @@ def _apply_deactivate(db: Session, actor_id: int, department: Department) -> Non
 
     department.is_active = False
     _flush(db)
-    _audit(db, actor_id, "deactivate", department.id)
+    audit.record(
+        db,
+        actor_id=actor_id,
+        table=AuditTable.departments,
+        record=department.id,
+        action=AuditAction.deactivate,
+        old={"isActive": True},
+        new={"isActive": False},
+    )
 
 
 def _apply_reactivate(db: Session, actor_id: int, department: Department) -> None:
@@ -320,7 +346,15 @@ def _apply_reactivate(db: Session, actor_id: int, department: Department) -> Non
 
     department.is_active = True
     _flush(db)
-    _audit(db, actor_id, "reactivate", department.id)
+    audit.record(
+        db,
+        actor_id=actor_id,
+        table=AuditTable.departments,
+        record=department.id,
+        action=AuditAction.reactivate,
+        old={"isActive": False},
+        new={"isActive": True},
+    )
 
 
 def move_users(db: Session, actor_id: int, department_id: int, target_id: int) -> int:
@@ -342,6 +376,13 @@ def move_users(db: Session, actor_id: int, department_id: int, target_id: int) -
     )
     moved = result.rowcount
     if moved:
-        _audit(db, actor_id, "move_users", department_id, {"to_department_id": target_id, "count": moved})
+        audit.record(
+            db,
+            actor_id=actor_id,
+            table=AuditTable.departments,
+            record=department_id,
+            action=AuditAction.move_users,
+            new={"targetDepartmentId": target_id, "movedCount": moved},
+        )
     db.commit()
     return moved
