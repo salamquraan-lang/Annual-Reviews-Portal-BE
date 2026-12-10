@@ -34,9 +34,14 @@ def _normalize_email(value: object) -> str:
 def _check_password(value: str) -> str:
     if len(value) < 8:
         raise ValueError("Password must be at least 8 characters.")
+    # bcrypt only uses the first 72 bytes. English letters, digits and symbols take 1 byte each; letters
+    # of other alphabets (Arabic, for example) take 2, and emoji take 4.
     if len(value.encode()) > BCRYPT_MAX_BYTES:
-        raise ValueError("Password must be at most 72 characters.")
-    if not re.search(r"[A-Za-z]", value):
+        raise ValueError(
+            "Password is too long: it can be at most 72 bytes. English letters, digits and symbols count as 1, "
+            "letters of other alphabets (like Arabic) as 2, and emoji as 4."
+        )
+    if not any(ch.isalpha() for ch in value):
         raise ValueError("Password must contain a letter.")
     if not re.search(r"[0-9]", value):
         raise ValueError("Password must contain a digit.")

@@ -11,6 +11,10 @@ from tests.conftest import PASSWORD, bearer, login
 RESET_MESSAGE = "If this email is registered, we have sent a link to reset the password."
 RESET_URL = "/api/auth/reset-password"
 VALIDATE_URL = "/api/auth/reset-password/validate"
+TOO_LONG = (
+    "Password is too long: it can be at most 72 bytes. English letters, digits and symbols count as 1, "
+    "letters of other alphabets (like Arabic) as 2, and emoji as 4."
+)
 
 
 def change(client, user, current=PASSWORD, new="NewPass123"):
@@ -62,7 +66,8 @@ class TestResetPasswordWithCurrentPassword:
             ("Short1", "Password must be at least 8 characters."),
             ("onlyletters", "Password must contain a digit."),
             ("12345678", "Password must contain a letter."),
-            ("a1" * 37, "Password must be at most 72 characters."),
+            ("a1" * 37, TOO_LONG),
+            ("كلمة" * 9 + "1", TOO_LONG),  # 37 characters, but 73 bytes
         ],
     )
     def test_enforces_the_password_policy(self, client, employee, password, message):
@@ -70,6 +75,10 @@ class TestResetPasswordWithCurrentPassword:
 
         assert res.status_code == 400
         assert res.json()["error"]["details"][0]["message"] == message
+
+    @pytest.mark.parametrize("password", ["كلمةسر2026", "пароль2026", "Mot-de-passé1"])
+    def test_letters_of_any_alphabet_count_as_letters(self, client, employee, password):
+        assert change(client, employee, new=password).status_code == 200
 
     def test_stores_the_new_password_hashed_and_ends_only_other_sessions(self, client, db, employee, mailer):
         login(client)
