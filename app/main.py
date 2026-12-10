@@ -17,6 +17,8 @@ async def security_headers(request: Request, call_next: Callable[[Request], Awai
     response.headers.setdefault("X-Frame-Options", "DENY")
     response.headers.setdefault("Referrer-Policy", "no-referrer")
     response.headers.setdefault("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'")
+    # API answers hold personal data and tokens: browsers and proxies must not keep copies.
+    response.headers.setdefault("Cache-Control", "no-store")
     return response
 
 

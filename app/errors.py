@@ -51,6 +51,11 @@ def _field_errors(exc: RequestValidationError) -> list[dict[str, str]]:
         message = str(e["msg"]).removeprefix("Value error, ")
         if e["type"] == "missing":
             message = "This field is required."
+        if not loc and e["loc"][:1] == ("body",):
+            # The body itself is the problem (missing, or JSON that isn't an object).
+            loc = ["body"]
+            if e["type"] == "missing":
+                message = "Request body is required."
         fields.append({"field": ".".join(loc), "message": message})
     return fields
 
@@ -74,6 +79,9 @@ def register_error_handlers(app: FastAPI) -> None:
             return error_response(not_found())
         if exc.status_code == 405:
             return error_response(AppError(405, "METHOD_NOT_ALLOWED", "Method not allowed."))
+        if exc.status_code == 400 and exc.detail == "There was an error parsing the body":
+            # FastAPI raises this for a body it can't decode (not UTF-8, for example).
+            return error_response(bad_request("INVALID_JSON", "Request body is not valid JSON."))
         return error_response(AppError(exc.status_code, "HTTP_ERROR", str(exc.detail)))
 
     @app.exception_handler(Exception)

@@ -58,11 +58,34 @@ class TestApp:
         assert res.status_code == 400
         assert res.json()["error"]["code"] == "INVALID_JSON"
 
+    def test_a_body_that_is_not_utf8_gives_the_same_invalid_json_error(self, client):
+        res = client.post(
+            "/api/auth/login", content=b'{"email": "\xff"}', headers={"Content-Type": "application/json"}
+        )
+
+        assert res.status_code == 400
+        assert res.json()["error"] == {"code": "INVALID_JSON", "message": "Request body is not valid JSON."}
+
+    def test_a_missing_body_is_a_validation_error_on_the_body(self, client):
+        res = client.post("/api/auth/login")
+
+        assert res.status_code == 400
+        assert res.json()["error"]["code"] == "VALIDATION_ERROR"
+        assert res.json()["error"]["details"] == [{"field": "body", "message": "Request body is required."}]
+
+    def test_a_body_that_is_not_an_object_is_a_validation_error_on_the_body(self, client):
+        res = client.post("/api/auth/login", json=["not", "an", "object"])
+
+        assert res.status_code == 400
+        assert res.json()["error"]["code"] == "VALIDATION_ERROR"
+        assert [d["field"] for d in res.json()["error"]["details"]] == ["body"]
+
     def test_sets_security_headers(self, client):
         headers = client.get("/api/health").headers
 
         assert headers["x-content-type-options"] == "nosniff"
         assert headers["x-frame-options"] == "DENY"
+        assert headers["cache-control"] == "no-store"
 
     def test_allows_the_frontend_origin_with_credentials(self, client):
         res = client.options(
