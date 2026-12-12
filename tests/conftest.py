@@ -55,14 +55,26 @@ from pathlib import Path
 import bcrypt
 from alembic.config import Config
 from fastapi.testclient import TestClient
-from sqlalchemy import update
+from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
 from alembic import command
 from app.database import Base, SessionLocal, engine
 from app.mailer import Mail
 from app.main import create_app
-from app.models import Cycle, CycleStatus, CycleType, Department, Role, User, utcnow
+from app.models import (
+    Criterion,
+    Cycle,
+    CycleStatus,
+    CycleType,
+    Department,
+    Question,
+    QuestionKind,
+    Role,
+    TemplateQuestion,
+    User,
+    utcnow,
+)
 from app.rate_limit import limiter
 from app.security import create_access_token
 from app.services import templates as template_service
@@ -197,13 +209,26 @@ def make_department(db: Session):
 
 @pytest.fixture
 def give_templates(db: Session):
-    """Create the four empty templates of a cycle, as creating a cycle through the API will (T9).
+    """Give a cycle its four templates, each with one rating question, so that it can open.
 
-    Opening a cycle creates assignments, and each one needs the template of its review type.
+    Creating a cycle through the API makes the four templates empty (T9). A cycle with an empty
+    template cannot open (C3, T6), so a test that opens a cycle calls this first.
     """
 
     def apply(cycle: Cycle) -> None:
-        template_service.create_default_templates(db, cycle)
+        templates = template_service.create_default_templates(db, cycle)
+        criterion = db.scalar(select(Criterion).where(Criterion.name_key == "readiness"))
+        if criterion is None:
+            criterion = Criterion(name="Readiness", name_key="readiness")
+            db.add(criterion)
+            db.flush()
+        question = db.scalar(select(Question).where(Question.criterion_id == criterion.id))
+        if question is None:
+            question = Question(criterion_id=criterion.id, text="Is ready to open.", kind=QuestionKind.rating)
+            db.add(question)
+            db.flush()
+        for template in templates:
+            db.add(TemplateQuestion(template_id=template.id, question_id=question.id, position=1, weight=100))
         db.commit()
 
     return apply
