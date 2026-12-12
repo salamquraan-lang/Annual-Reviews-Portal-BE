@@ -17,8 +17,6 @@ from sqlalchemy import text
 from app.database import engine
 from app.main import create_app
 from app.models import CycleStatus
-from app.services import cycles as cycle_service
-from app.services import question_bank as bank_service
 from tests.bank_helpers import admin, auth, bank, make_cycle  # noqa: F401
 from tests.test_bank_edge_cases import broken_rules
 
@@ -206,16 +204,9 @@ def test_two_criteria_swap_names_while_a_third_takes_one(bank, auth, db):
 
 
 def test_a_question_added_to_a_draft_while_a_cycle_opens_is_not_archived(
-    bank, auth, admin, make_cycle, db, monkeypatch
+    bank, auth, make_cycle, give_everyone_a_department, db
 ):
     """QB-14 runs while a cycle opens. A question that a draft starts using at that moment stays active."""
-    # Until cycles.py calls archive_unused_questions itself, its stub is replaced here.
-    # The stand-in takes any extra arguments, so it still fits once the stub also takes actor_id.
-    monkeypatch.setattr(
-        cycle_service,
-        "_archive_unused_questions",
-        lambda session, cycle, *_: bank_service.archive_unused_questions(session, cycle, admin.id),
-    )
     criterion = bank.criterion()
     old, new = bank.question(criterion, "Old."), bank.question(criterion, "New.")
     first = make_cycle()
@@ -226,10 +217,16 @@ def test_a_question_added_to_a_draft_while_a_cycle_opens_is_not_archived(
         bank.use_in(cycle, new)
         bank.set_status(cycle, CycleStatus.closed)
     opening = make_cycle()
-    bank.use_in(opening, new)
+    # A cycle opens only when all four templates have a rating question (C3, T6).
+    for review_type in ("self", "manager", "peer", "upward"):
+        bank.use_in(opening, new, review_type=review_type)
     draft = bank.template(make_cycle())
+    give_everyone_a_department()
 
     for _ in range(ROUNDS):
+        # Opening writes the participants and assignments. A round that opens again needs them gone.
+        db.execute(text("DELETE FROM assignments WHERE cycle_id = :id"), {"id": opening.id})
+        db.execute(text("DELETE FROM cycle_participants WHERE cycle_id = :id"), {"id": opening.id})
         db.execute(text("UPDATE cycles SET status = 'draft' WHERE id = :id"), {"id": opening.id})
         db.execute(text("DELETE FROM template_questions WHERE template_id = :id"), {"id": draft})
         db.execute(text("UPDATE questions SET archived_at = NULL"))

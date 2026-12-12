@@ -495,17 +495,21 @@ class TestDelete:
 
 
 class TestReadiness:
-    def test_a_lone_draft_is_ready(self, client, headers, make_cycle, give_everyone_a_department):
+    def test_a_lone_draft_is_ready(self, client, headers, make_cycle, give_templates, give_everyone_a_department):
         cycle = make_cycle()
+        give_templates(cycle)
         give_everyone_a_department()
 
         body = client.get(f"{BASE}/{cycle.id}/readiness", headers=headers).json()
 
         assert body == {"ready": True, "problems": []}
 
-    def test_reports_that_another_cycle_is_open(self, client, headers, make_cycle, give_everyone_a_department):
+    def test_reports_that_another_cycle_is_open(
+        self, client, headers, make_cycle, give_templates, give_everyone_a_department
+    ):
         make_cycle(year=2025, status=CycleStatus.open)
         cycle = make_cycle(year=2026)
+        give_templates(cycle)
         give_everyone_a_department()
 
         body = client.get(f"{BASE}/{cycle.id}/readiness", headers=headers).json()

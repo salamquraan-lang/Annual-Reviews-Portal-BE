@@ -97,9 +97,10 @@ class TestReadiness:
         assert missing == {admin.id, employee.manager_id}
 
     def test_reports_a_manager_who_is_not_active_against_the_user(
-        self, client, db, headers, make_cycle, give_everyone_a_department, admin, employee
+        self, client, db, headers, make_cycle, give_templates, give_everyone_a_department, admin, employee
     ):
         cycle = make_cycle()
+        give_templates(cycle)
         give_everyone_a_department()
         db.execute(update(User).where(User.id == employee.manager_id).values(is_active=False))
         db.commit()
