@@ -34,7 +34,9 @@ def main() -> None:
             cursor.execute("SET GLOBAL log_bin_trust_function_creators = 1")
             print("Database: log_bin_trust_function_creators is on.")
         except pymysql.MySQLError as error:
-            print(f"Database: could not turn on log_bin_trust_function_creators ({error.args[0]}).")
+            print(
+                f"Database: could not turn on log_bin_trust_function_creators ({error.args[0]})."
+            )
 
         if os.environ.get("LOAD_DEMO_DATA") != "true":
             return
@@ -42,7 +44,9 @@ def main() -> None:
         if cursor.fetchall():
             print("Demo data: the database already has tables, nothing loaded.")
             return
-        cursor.execute(Path(__file__).with_name("demo_data.sql").read_text(encoding="utf-8"))
+        cursor.execute(
+            Path(__file__).with_name("demo_data.sql").read_text(encoding="utf-8")
+        )
         while cursor.nextset():
             pass
         connection.commit()
