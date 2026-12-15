@@ -1,8 +1,9 @@
 #!/bin/sh
 set -e
 
-# Aiven MySQL only accepts TLS connections signed by the project's own CA. Its certificate is given in
-# MYSQL_CA_CERT (the PEM text) and DATABASE_URL points at the file with ?ssl_ca=/tmp/mysql-ca.pem.
+# A MySQL server that requires TLS (like Aiven's) is checked against a CA certificate. DATABASE_URL points at
+# it with ?ssl_ca=...: deploy/aiven-mysql-ca.pem is the public CA of the Aiven project used for the demo, and
+# MYSQL_CA_CERT (the PEM text) can give another one, written to /tmp/mysql-ca.pem.
 if [ -n "$MYSQL_CA_CERT" ]; then
   printf '%s\n' "$MYSQL_CA_CERT" > /tmp/mysql-ca.pem
 fi

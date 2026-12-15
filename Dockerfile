@@ -16,7 +16,7 @@ RUN poetry install --only main --no-root --no-interaction
 COPY alembic.ini ./
 COPY alembic ./alembic
 COPY app ./app
-COPY deploy/entrypoint.sh ./deploy/entrypoint.sh
+COPY deploy/entrypoint.sh deploy/aiven-mysql-ca.pem ./deploy/
 RUN chmod +x deploy/entrypoint.sh && useradd --create-home appuser && mkdir -p tmp && chown appuser tmp
 USER appuser
 
