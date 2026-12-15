@@ -98,6 +98,11 @@ def _consume_email_token(db: Session, token: str, token_type: AuthTokenType) -> 
 
 def _send_verification_email(db: Session, mailer: Mailer, user: User) -> None:
     settings = get_settings()
+    if settings.skip_email_verification:
+        # A demo without email: the account is verified at once instead of being sent a link.
+        user.email_verified_at = utcnow()
+        db.commit()
+        return
     expires_at = utcnow() + timedelta(hours=settings.verify_email_ttl_hours)
     token = _issue_email_token(db, user.id, AuthTokenType.verify_email, expires_at)
     link = f"{settings.app_url}/verify-email?token={quote(token)}"

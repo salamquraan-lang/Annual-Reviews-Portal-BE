@@ -16,4 +16,5 @@ app on port 8000 (or `PORT`).
 | `APP_TIMEZONE` | `Asia/Hebron` | Decides what "today" is. |
 | `LOAD_DEMO_DATA` | `true` | Loads `deploy/demo_data.sql` (mock people, see the demo logins file) into an empty database on start. |
 | `RESET_DEMO_PASSWORDS` | `true` | On every start, sets the demo accounts' passwords to `admin123` (admins) and `emp123` (everyone else). |
+| `SKIP_EMAIL_VERIFICATION` | `true` | Demo without email: a sign-up (or a resend of the verification email) verifies the account at once. |
 | `SMTP_HOST` etc. | empty | Without SMTP, emails are written inside the container and never sent. |

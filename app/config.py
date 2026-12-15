@@ -27,6 +27,9 @@ class Settings(BaseSettings):
     rate_limit_max: int = 300
     auth_rate_limit_max: int = 20
 
+    # Demo deployments without email (deploy/README.md): sign-ups are verified at once, no link is sent.
+    skip_email_verification: bool = False
+
     smtp_host: str = ""
     smtp_port: int = 587
     smtp_user: str = ""
