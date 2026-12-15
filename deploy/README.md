@@ -15,4 +15,5 @@ app on port 8000 (or `PORT`).
 | `TRUST_PROXY` | `true` | The app runs behind an HTTPS proxy. |
 | `APP_TIMEZONE` | `Asia/Hebron` | Decides what "today" is. |
 | `LOAD_DEMO_DATA` | `true` | Loads `deploy/demo_data.sql` (mock people, see the demo logins file) into an empty database on start. |
+| `RESET_DEMO_PASSWORDS` | `true` | On every start, sets the demo accounts' passwords to `admin123` (admins) and `emp123` (everyone else). |
 | `SMTP_HOST` etc. | empty | Without SMTP, emails are written inside the container and never sent. |
