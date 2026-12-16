@@ -103,6 +103,7 @@ RULES: dict[AuditTable, TableRules] = {
             "copiedFromId",
             "participantCount",
             "assignmentCount",
+            "skippedCount",
             "archivedQuestionCount",
             "resultCount",
             "proposalCount",

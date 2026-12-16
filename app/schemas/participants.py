@@ -1,5 +1,6 @@
 # app/schemas/participants.py
-from typing import Annotated
+from datetime import date
+from typing import Annotated, Literal
 
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field
 
@@ -31,6 +32,27 @@ class ParticipantListQuery(BaseModel):
 
     department_id: QueryId | None = Field(default=None, alias="departmentId")
     manager_id: QueryId | None = Field(default=None, alias="managerId")
+    search: SearchText | None = None
+    page: int = Field(default=1, ge=1)
+    page_size: int = Field(default=20, ge=1, le=100, alias="pageSize")
+
+
+# The reasons of PART-6, plus the filter value for people who qualify now and can be added.
+NotInCycleReason = Literal[
+    "USER_TOO_NEW",
+    "USER_WITHOUT_DEPARTMENT",
+    "USER_WITHOUT_MANAGER",
+    "MANAGER_NOT_ACTIVE",
+]
+
+
+class NotInCycleQuery(BaseModel):
+    """Query string of PART-6."""
+
+    model_config = ConfigDict(populate_by_name=True, extra="forbid")
+
+    reason: NotInCycleReason | Literal["READY_TO_ADD"] | None = None
+    department_id: QueryId | None = Field(default=None, alias="departmentId")
     search: SearchText | None = None
     page: int = Field(default=1, ge=1)
     page_size: int = Field(default=20, ge=1, le=100, alias="pageSize")
@@ -168,6 +190,36 @@ class ParticipantListResponse(BaseModel):
     model_config = ConfigDict(populate_by_name=True)
 
     items: list[ParticipantOut]
+    page: int
+    page_size: int = Field(serialization_alias="pageSize")
+    total: int
+
+
+class ManagerState(BaseModel):
+    model_config = ConfigDict(populate_by_name=True)
+
+    id: int
+    name: str
+    is_active: bool = Field(serialization_alias="isActive")
+
+
+class NotInCyclePerson(BaseModel):
+    model_config = ConfigDict(populate_by_name=True)
+
+    user: UserRef
+    # Null for a person who has no department.
+    department: DepartmentRef | None
+    manager: ManagerState | None
+    # Null when the person qualifies now and can be added.
+    reason: NotInCycleReason | None
+    # Only for USER_TOO_NEW: the first day the person could have taken part.
+    eligible_from: date | None = Field(serialization_alias="eligibleFrom")
+
+
+class NotInCycleResponse(BaseModel):
+    model_config = ConfigDict(populate_by_name=True)
+
+    items: list[NotInCyclePerson]
     page: int
     page_size: int = Field(serialization_alias="pageSize")
     total: int
