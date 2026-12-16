@@ -110,6 +110,9 @@ class User(Base):
         )
     )
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, server_default="1")
+    # P16: the day the person was hired. Empty for people hired before it was recorded,
+    # and an empty date counts as eligible. A cycle uses it to decide who takes part.
+    hire_date: Mapped[date | None] = mapped_column(Date)
     email_verified_at: Mapped[datetime | None] = mapped_column(Timestamp)
     must_change_password: Mapped[bool] = mapped_column(
         Boolean, default=False, server_default="0"
