@@ -282,10 +282,11 @@ class TestCycles:
         assert row.new_values == {"endDate": "2099-09-30"}
 
     def test_close_reopen_and_finalize_log_the_status_change(
-        self, db, admin, make_review
+        self, db, admin, make_review, give_reward_bands
     ):
         review = make_review()
         cycle_id = review.cycle.id
+        give_reward_bands(review.cycle)
 
         cycles.close_cycle(db, admin.id, cycle_id)
         cycles.reopen_cycle(db, admin.id, cycle_id)
