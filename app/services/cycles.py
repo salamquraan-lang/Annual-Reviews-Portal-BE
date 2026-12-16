@@ -197,10 +197,6 @@ def _problem_detail(problem: Problem) -> dict:
     return detail
 
 
-def _participant_problems(db: Session) -> list[Problem]:
-    return [Problem(p.code, p.message, p.user_id) for p in snapshot.readiness_problems(db)]
-
-
 # ------------------------------------------------------------------ reads
 
 
@@ -281,8 +277,14 @@ def check_readiness(db: Session, cycle_id: int) -> list[Problem]:
     if _other_open_cycle_exists(db, exclude_id=cycle.id):
         problems.append(Problem(ANOTHER_OPEN, "Another cycle is already open. Close it first."))
     problems.extend(_template_problems(db, cycle))
-    problems.extend(_participant_problems(db))
     return problems
+
+
+def check_people(db: Session, cycle_id: int) -> snapshot.PeopleCheck:
+    """CYC-9: who would be left out if the cycle opened now. It never blocks the opening (P18)."""
+    cycle = get_cycle(db, cycle_id)
+    _require_status(cycle, CycleStatus.draft)
+    return snapshot.check_people(db, cycle)
 
 
 # ----------------------------------------------------------------- writes
@@ -426,8 +428,9 @@ def open_cycle(db: Session, actor_id: int, cycle_id: int) -> Cycle:
     cycle = _lock_cycle(db, cycle_id)
     _require_status(cycle, CycleStatus.draft)
     _require_no_other_open(db, cycle)
+    # P18: only the templates and the other open cycle can stop the opening. A person who does
+    # not qualify is left out of the cycle and listed, and the cycle opens.
     problems = _template_problems(db, cycle)
-    problems.extend(_participant_problems(db))
     if problems:
         raise AppError(
             409,
@@ -453,6 +456,7 @@ def open_cycle(db: Session, actor_id: int, cycle_id: int) -> Cycle:
             "status": CycleStatus.open,
             "participantCount": _count(db, CycleParticipant, cycle),
             "assignmentCount": _count(db, Assignment, cycle),
+            "skippedCount": snapshot.count_skipped(db, cycle),
             "archivedQuestionCount": len(archived),
         },
     )

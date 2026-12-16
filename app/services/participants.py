@@ -13,6 +13,7 @@ from app.models import (
     AuditAction,
     AuditTable,
     CycleParticipant,
+    CycleStatus,
     Department,
     ReviewType,
     User,
@@ -26,13 +27,21 @@ PARTICIPANT_NOT_FOUND = "PARTICIPANT_NOT_FOUND"
 USER_NOT_FOUND = "USER_NOT_FOUND"
 USER_NOT_ACTIVE = "USER_NOT_ACTIVE"
 ALREADY_PARTICIPANT = "ALREADY_PARTICIPANT"
-MANAGER_NOT_PARTICIPANT = "MANAGER_NOT_PARTICIPANT"
 REFRESH_NOT_ALLOWED = "REFRESH_NOT_ALLOWED"
 DISCARD_NOT_CONFIRMED = "DISCARD_NOT_CONFIRMED"
+
+# The filter value of PART-6 for the people who qualify now and wait to be added.
+READY_TO_ADD = "READY_TO_ADD"
 
 
 @dataclass
 class ParticipantPage:
+    items: list[Row]
+    total: int
+
+
+@dataclass
+class NotInCyclePage:
     items: list[Row]
     total: int
 
@@ -134,13 +143,78 @@ def get_participant(
     )
 
 
+def list_not_in_cycle(
+    db: Session,
+    cycle_id: int,
+    *,
+    reason: str | None = None,
+    department_id: int | None = None,
+    search: str | None = None,
+    page: int = 1,
+    page_size: int = 20,
+) -> NotInCyclePage:
+    """PART-6: the active people who are not in the cycle, and why (P19).
+
+    It is worked out on every request, so a fixed department or manager shows at once. The
+    reason is None for a person who qualifies now and can be added. Only an open cycle has
+    this list. Before the opening, the readiness check names the people. After it, nobody
+    can be added.
+    """
+    cycle = cycles.get_cycle(db, cycle_id)
+    if cycle.status != CycleStatus.open:
+        return NotInCyclePage(items=[], total=0)
+
+    query, reason_column = snapshot.not_in_cycle_query(cycle)
+    if reason == READY_TO_ADD:
+        query = query.where(reason_column.is_(None))
+    elif reason is not None:
+        query = query.where(reason_column == reason)
+    if department_id is not None:
+        query = query.where(User.department_id == department_id)
+    if search:
+        # autoescape makes % and _ plain characters.
+        query = query.where(User.name.icontains(search, autoescape=True))
+
+    total = db.scalar(select(func.count()).select_from(query.subquery())) or 0
+    # The people who can be added come first. They are the ones the admin came to act on.
+    rows = db.execute(
+        query.order_by(reason_column.is_not(None), User.name, User.id)
+        .offset((page - 1) * page_size)
+        .limit(page_size)
+    ).all()
+    return NotInCyclePage(items=list(rows), total=total)
+
+
+def _not_qualified(row: Row) -> AppError:
+    """The error for a person who does not qualify (P20). The code is the reason."""
+    if row.reason == snapshot.USER_TOO_NEW:
+        starts = snapshot.eligible_from(row.hire_date).isoformat()
+        return AppError(
+            409,
+            snapshot.USER_TOO_NEW,
+            f"{row.user_name} was hired less than six months before this cycle started "
+            f"and can take part from {starts}. Check the hire date if it is wrong.",
+        )
+    messages = {
+        snapshot.USER_WITHOUT_DEPARTMENT: "This user has no department.",
+        snapshot.USER_WITHOUT_MANAGER: "This user has no manager.",
+        snapshot.MANAGER_NOT_ACTIVE: "This user's manager is not active.",
+    }
+    return AppError(409, row.reason, messages[row.reason])
+
+
 def add_participant(
     db: Session, actor_id: int, cycle_id: int, user_id: int
 ) -> ParticipantDetail:
-    """A person who joined after the cycle opened takes part from now on (PART-5).
+    """Add a person who is not in the open cycle (PART-5), for example a new hire.
 
-    The snapshot row comes from the user's current department and manager. Nobody else's
-    snapshot changes. The checks run in the order of the design, and the first failure wins.
+    The person must qualify now, by the same rules as the opening (P17, P20). The snapshot
+    row comes from the user's current department and manager. Nobody else's snapshot
+    changes. The checks run in the order of the design, and the first failure wins.
+
+    The person's manager does not have to be in the cycle (P21). Then the person has the
+    self review only. If the person is a manager whose direct reports are in the cycle, the
+    reports get their manager and upward reviews now, in the same step.
     """
     cycle = cycles.lock_cycle(db, cycle_id)
     cycles.require_open(cycle)
@@ -159,27 +233,14 @@ def add_participant(
         raise AppError(
             409, ALREADY_PARTICIPANT, "This user already takes part in the cycle."
         )
-    if user.department_id is None:
-        raise AppError(
-            409, snapshot.USER_WITHOUT_DEPARTMENT, "This user has no department."
-        )
-    if user.manager_id is not None:
-        if db.get(CycleParticipant, (cycle_id, user.manager_id)) is None:
-            raise AppError(
-                409,
-                MANAGER_NOT_PARTICIPANT,
-                "This user's manager does not take part in the cycle.",
-            )
-        manager = db.get(User, user.manager_id, populate_existing=True)
-        if manager is None or not manager.is_active:
-            raise AppError(
-                409, snapshot.MANAGER_NOT_ACTIVE, "This user's manager is not active."
-            )
+    row = snapshot.skip_reason(db, cycle, user_id)
+    if row is not None and row.reason is not None:
+        raise _not_qualified(row)
 
+    reviews_before = _review_count(db, cycle_id)
     snapshot.take_snapshot(db, cycle, [user_id])
+    created = _review_count(db, cycle_id) - reviews_before
 
-    # A self review, and a manager and an upward review when there is a manager.
-    created = 1 if user.manager_id is None else 3
     audit.record(
         db,
         actor_id=actor_id,
@@ -194,6 +255,15 @@ def add_participant(
     )
     db.commit()
     return get_participant(db, cycle_id, user_id, actor_id)
+
+
+def _review_count(db: Session, cycle_id: int) -> int:
+    return (
+        db.scalar(
+            select(func.count()).select_from(Assignment).where(Assignment.cycle_id == cycle_id)
+        )
+        or 0
+    )
 
 
 # ---------------------------------------------------------------- refresh
@@ -239,15 +309,14 @@ def refresh_participant(
     department_changed = new_department_id != old_department_id
     manager_changed = new_manager_id != old_manager_id
 
-    # A manager who did not change was checked when the snapshot was taken. Only a new
-    # manager has to be able to write the reviews.
+    # A manager who did not change was checked when the snapshot was taken. A new manager has
+    # to be active. The new manager does not have to be in the cycle (P8, P21): without them
+    # the person keeps the self review only.
+    manager_takes_part = False
     if manager_changed and new_manager_id is not None:
-        if db.get(CycleParticipant, (cycle_id, new_manager_id)) is None:
-            raise AppError(
-                409,
-                MANAGER_NOT_PARTICIPANT,
-                "This user's new manager does not take part in the cycle.",
-            )
+        manager_takes_part = (
+            db.get(CycleParticipant, (cycle_id, new_manager_id)) is not None
+        )
         manager = db.get(User, new_manager_id, populate_existing=True)
         if manager is None or not manager.is_active:
             raise AppError(
@@ -289,7 +358,7 @@ def refresh_participant(
     participant.manager_id = new_manager_id
 
     created: list[Assignment] = []
-    if manager_changed and new_manager_id is not None:
+    if manager_takes_part:
         created = [
             Assignment(
                 cycle_id=cycle_id,
