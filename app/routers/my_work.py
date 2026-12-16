@@ -29,8 +29,10 @@ UserId = Annotated[int, Path(ge=1, le=MAX_ID)]
 CycleIdQuery = Annotated[int | None, Query(alias="cycleId", ge=1, le=MAX_ID)]
 
 
-def _manager_review(member: my_work.TeamMember) -> TeamManagerReview:
+def _manager_review(member: my_work.TeamMember) -> TeamManagerReview | None:
     review = member.manager_review
+    if review is None:
+        return None
     return TeamManagerReview(
         assignment_id=review.assignment_id,
         status=review.status,

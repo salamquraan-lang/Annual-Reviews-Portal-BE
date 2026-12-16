@@ -121,8 +121,10 @@ class TeamMember:
     is_active: bool
     self_assignment_id: int
     self_status: AssignmentStatus
-    # The review the caller writes about this person.
-    manager_review: ManagerReview
+    # The review the caller writes about this person. None when the caller is not
+    # in the cycle: nobody writes a manager review about a report of someone who
+    # is left out (P21). It is created when the caller is added later.
+    manager_review: ManagerReview | None
     peers: list[PeerItem] = field(default_factory=list)
 
     @property
@@ -175,8 +177,8 @@ def _members(
         return []
     ids = [report.id for report in reports]
 
-    # Every participant has a self review and one manager review from their manager,
-    # created when the cycle opened or when the person was added.
+    # Every participant has a self review. A manager review exists only when the
+    # manager is a participant too (P21).
     reviews = db.execute(
         select(
             Assignment.id,
@@ -236,7 +238,7 @@ def _members(
             is_active=report.is_active,
             self_assignment_id=self_review[report.id].id,
             self_status=self_review[report.id].status,
-            manager_review=manager_review[report.id],
+            manager_review=manager_review.get(report.id),
             peers=peers[report.id],
         )
         for report in reports

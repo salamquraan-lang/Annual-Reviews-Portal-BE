@@ -74,7 +74,7 @@ class TeamMemberOut(BaseModel):
     # The id of this person's own review, so a manager can open it (REV-5).
     self_assignment_id: int = Field(serialization_alias="selfAssignmentId")
     self_status: AssignmentStatus = Field(serialization_alias="selfStatus")
-    manager: TeamManagerReview
+    manager: TeamManagerReview | None
     peers: PeerCounts
 
 
@@ -89,5 +89,5 @@ class TeamMemberDetail(BaseModel):
     # The id of this person's own review, so a manager can open it (REV-5).
     self_assignment_id: int = Field(serialization_alias="selfAssignmentId")
     self_status: AssignmentStatus = Field(serialization_alias="selfStatus")
-    manager: TeamManagerReview
+    manager: TeamManagerReview | None
     peers: PeerCountsWithItems
