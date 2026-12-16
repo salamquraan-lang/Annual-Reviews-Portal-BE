@@ -502,7 +502,10 @@ class TestReadiness:
 
         body = client.get(f"{BASE}/{cycle.id}/readiness", headers=headers).json()
 
-        assert body == {"ready": True, "problems": []}
+        assert body["ready"] is True
+        assert body["problems"] == []
+        assert body["skippedCount"] == 1
+        assert [w["code"] for w in body["warnings"]] == ["USER_WITHOUT_MANAGER"]
 
     def test_reports_that_another_cycle_is_open(
         self, client, headers, make_cycle, give_templates, give_everyone_a_department
