@@ -537,10 +537,13 @@ class TestReadiness:
 class TestLifecycle:
     """draft -> open -> closed -> finalized, with closed -> open (reopen) as the one way back."""
 
-    def test_follows_the_whole_path(self, client, headers, make_cycle, give_templates, give_everyone_a_department):
+    def test_follows_the_whole_path(
+        self, client, headers, make_cycle, give_templates, give_everyone_a_department, give_reward_bands
+    ):
         cycle = make_cycle()
         give_templates(cycle)
         give_everyone_a_department()
+        give_reward_bands(cycle)
 
         assert client.post(f"{BASE}/{cycle.id}/open", headers=headers).json()["status"] == "open"
         assert client.post(f"{BASE}/{cycle.id}/close", headers=headers).json()["status"] == "closed"
@@ -566,8 +569,9 @@ class TestLifecycle:
 
         assert client.get(f"{BASE}/current", headers=bearer(employee)).status_code == 404
 
-    def test_finalize_returns_the_cycle_with_a_warnings_list(self, client, headers, make_cycle):
+    def test_finalize_returns_the_cycle_with_a_warnings_list(self, client, headers, make_cycle, give_reward_bands):
         cycle = make_cycle(status=CycleStatus.closed)
+        give_reward_bands(cycle)
 
         body = client.post(f"{BASE}/{cycle.id}/finalize", headers=headers).json()
 
