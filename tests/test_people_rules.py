@@ -537,3 +537,37 @@ class TestRefreshWithAManagerOutsideTheCycle:
         assert {r for r in reviews(db, opened.cycle) if opened.eli.id in r[:2]} == {
             (opened.eli.id, opened.eli.id, ReviewType.self_)
         }
+
+
+# ------------------------------------------------------------- the team of a manager who is left out
+
+
+class TestTeamOfAManagerWhoIsLeftOut:
+    def test_the_team_answers_with_no_manager_review(self, client, headers, org):
+        open_it(client, headers, org.cycle)
+
+        res = client.get(f"{BASE}/{org.cycle.id}/team", headers=bearer(org.ceo))
+
+        assert res.status_code == 200, res.text
+        items = res.json()["items"]
+        assert [item["user"]["id"] for item in items] == [org.mona.id]
+        assert items[0]["manager"] is None
+        assert items[0]["selfStatus"] == "pending"
+
+    def test_one_report_answers_with_no_manager_review(self, client, headers, org):
+        open_it(client, headers, org.cycle)
+
+        res = client.get(f"{BASE}/{org.cycle.id}/team/{org.mona.id}", headers=bearer(org.ceo))
+
+        assert res.status_code == 200, res.text
+        assert res.json()["manager"] is None
+
+    def test_a_manager_in_the_cycle_still_has_a_review_for_each_report(self, client, headers, org):
+        open_it(client, headers, org.cycle)
+
+        res = client.get(f"{BASE}/{org.cycle.id}/team", headers=bearer(org.mona))
+
+        assert res.status_code == 200, res.text
+        items = res.json()["items"]
+        assert {item["user"]["id"] for item in items} == {org.eli.id, org.zoe.id}
+        assert all(item["manager"] is not None for item in items)
