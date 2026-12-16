@@ -9,6 +9,10 @@ from app.schemas.participants import (
     DepartmentChange,
     DepartmentRef,
     ManagerChange,
+    ManagerState,
+    NotInCycleQuery,
+    NotInCyclePerson,
+    NotInCycleResponse,
     ParticipantAdd,
     ParticipantDetail,
     ParticipantListQuery,
@@ -19,7 +23,7 @@ from app.schemas.participants import (
     UserRef,
 )
 from app.schemas.question_bank import MAX_ID
-from app.services import participants
+from app.services import participants, snapshot
 
 # PART-2, PART-3 and PART-5: only admins use these. The super admin is not allowed.
 router = APIRouter(
@@ -84,6 +88,46 @@ def list_participants(
     result = participants.list_participants(db, cycle_id, **query.model_dump())
     return ParticipantListResponse(
         items=[participant_out(row) for row in result.items],
+        page=query.page,
+        page_size=query.page_size,
+        total=result.total,
+    )
+
+
+def _not_in_cycle_out(row) -> NotInCyclePerson:
+    return NotInCyclePerson(
+        user=UserRef(id=row.user_id, name=row.user_name),
+        department=(
+            None
+            if row.department_id is None
+            else DepartmentRef(id=row.department_id, name=row.department_name)
+        ),
+        manager=(
+            None
+            if row.manager_id is None
+            else ManagerState(
+                id=row.manager_id, name=row.manager_name, is_active=row.manager_is_active
+            )
+        ),
+        reason=row.reason,
+        eligible_from=(
+            snapshot.eligible_from(row.hire_date)
+            if row.reason == snapshot.USER_TOO_NEW
+            else None
+        ),
+    )
+
+
+# Declared before "/{cycle_id}/participants/{user_id}", so "not-in-cycle" is not read as an id.
+@router.get("/{cycle_id}/participants/not-in-cycle")
+def list_not_in_cycle(
+    db: DbSession,
+    cycle_id: CycleId,
+    query: Annotated[NotInCycleQuery, Query()],
+) -> NotInCycleResponse:
+    result = participants.list_not_in_cycle(db, cycle_id, **query.model_dump())
+    return NotInCycleResponse(
+        items=[_not_in_cycle_out(row) for row in result.items],
         page=query.page,
         page_size=query.page_size,
         total=result.total,

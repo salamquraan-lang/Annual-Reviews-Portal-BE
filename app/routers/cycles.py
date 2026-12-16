@@ -73,12 +73,19 @@ def get_cycle(db: DbSession, cycle_id: CycleId) -> CycleOut:
 @admin_router.get("/{cycle_id}/readiness", response_model_exclude_none=True)
 def get_readiness(db: DbSession, cycle_id: CycleId) -> ReadinessResponse:
     problems = cycles.check_readiness(db, cycle_id)
+    people = cycles.check_people(db, cycle_id)
     return ReadinessResponse(
         ready=not problems,
         problems=[
             ReadinessProblem(code=problem.code, message=problem.message, user_id=problem.user_id)
             for problem in problems
         ],
+        warnings=[
+            ReadinessProblem(code=warning.code, message=warning.message, user_id=warning.user_id)
+            for warning in people.warnings
+        ],
+        skipped_count=people.skipped_count,
+        too_new_count=people.too_new_count,
     )
 
 

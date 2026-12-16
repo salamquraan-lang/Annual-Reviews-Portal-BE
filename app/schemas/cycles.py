@@ -141,8 +141,16 @@ class ReadinessProblem(BaseModel):
 
 
 class ReadinessResponse(BaseModel):
+    """CYC-9. Problems stop the opening. Warnings only name people who will be left out."""
+
+    model_config = ConfigDict(populate_by_name=True)
+
     ready: bool
     problems: list[ReadinessProblem]
+    warnings: list[ReadinessProblem]
+    # Everyone who will be left out, listed or not. Too-new people are counted in both numbers.
+    skipped_count: int = Field(serialization_alias="skippedCount")
+    too_new_count: int = Field(serialization_alias="tooNewCount")
 
 
 class FinalizeWarning(BaseModel):

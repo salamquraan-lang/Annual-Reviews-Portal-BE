@@ -369,6 +369,7 @@ class TestOpeningACycle:
             "status": "open",
             "participantCount": participant_count,
             "assignmentCount": assignment_count,
+            "skippedCount": 2,
             "archivedQuestionCount": 1,
         }
         archived = only(db, "questions", "archive")
