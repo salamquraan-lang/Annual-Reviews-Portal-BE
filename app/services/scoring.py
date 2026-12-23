@@ -41,6 +41,7 @@ from app.models import (
     utcnow,
 )
 from app.services import templates
+from app.sorting import ResultSort, SortDir, sort_clauses
 
 CYCLE_NOT_FOUND = "CYCLE_NOT_FOUND"
 WEIGHTS_LOCKED = "SCORE_WEIGHTS_LOCKED"
@@ -500,6 +501,8 @@ def list_results(
     has_result: bool | None = None,
     page: int = 1,
     page_size: int = 20,
+    sort_by: ResultSort | None = None,
+    sort_dir: SortDir = SortDir.asc,
 ) -> ResultPage:
     """SCR-4. Every participant, with or without a result (S13). Filters combine with AND."""
     _results_readable(_cycle(db, cycle_id))
@@ -519,7 +522,20 @@ def list_results(
         query = query.where(Result.user_id.is_(None))
 
     total = db.scalar(select(func.count()).select_from(query.subquery())) or 0
-    rows = db.execute(query.order_by(User.name, User.id).offset((page - 1) * page_size).limit(page_size)).all()
+    if sort_by is None:
+        order = [User.name, User.id]
+    else:
+        cols = query.selected_columns
+        column = {
+            ResultSort.name: cols.user_name,
+            ResultSort.department: cols.department_name,
+            ResultSort.manager: cols.manager_name,
+            ResultSort.calculated_score: cols.calculated_score,
+            # S11: the final score is the adjusted one when HR changed it.
+            ResultSort.final_score: func.coalesce(cols.adjusted_score, cols.calculated_score),
+        }[sort_by]
+        order = sort_clauses(column, sort_dir, User.id)
+    rows = db.execute(query.order_by(*order).offset((page - 1) * page_size).limit(page_size)).all()
     return ResultPage(items=list(rows), total=total)
 
 

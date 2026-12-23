@@ -345,3 +345,82 @@ def test_an_admin_cannot_adjust_their_own_result(client, world, admin_headers):
 
     res = client.put(url, headers=admin_headers, json={"score": 4.5, "reason": "Calibration meeting."})
     assert res.status_code == 200
+
+
+# ---------------------------------------------------------------- sorting
+
+
+def assert_sorted(values: list, descending: bool = False) -> None:
+    """Empty values last in both directions; the rest in order (names ignoring case, as MySQL does)."""
+    present = [v for v in values if v is not None]
+    assert values == present + [None] * (len(values) - len(present))
+    key = (lambda v: v.lower()) if present and isinstance(present[0], str) else None
+    assert present == sorted(present, key=key, reverse=descending)
+
+
+RESULT_SORTS = {
+    "name": lambda item: item["user"]["name"],
+    "department": lambda item: item["department"]["name"],
+    "manager": lambda item: item["manager"] and item["manager"]["name"],
+    "calculatedScore": lambda item: item["calculatedScore"],
+    "finalScore": lambda item: item["finalScore"],
+}
+
+
+@pytest.mark.parametrize("direction", ["asc", "desc"])
+@pytest.mark.parametrize("field", list(RESULT_SORTS))
+def test_list_sorting(client, world, admin_headers, field, direction):
+    team = reviewed_team(world)
+    world.calculate(team.cycle)
+    # Pia's final score is now her adjusted 1.5, below everyone else's calculated score.
+    client.put(
+        results_url(team.cycle, team.outsider) + "/adjustment",
+        headers=admin_headers,
+        json={"score": 1.5, "reason": "Calibration."},
+    )
+    url = f"{results_url(team.cycle)}?sortBy={field}&sortDir={direction}"
+
+    items = client.get(url, headers=admin_headers).json()["items"]
+
+    assert len(items) == 6
+    assert_sorted([RESULT_SORTS[field](item) for item in items], descending=direction == "desc")
+    if field == "finalScore":
+        assert (items[0 if direction == "asc" else 2]["user"]["name"]) == "Pia Peer"
+
+
+def test_sorting_keeps_one_order_across_pages(client, world, admin_headers):
+    # Everyone is in the same department, so only the tie breaker decides the order.
+    team = reviewed_team(world)
+    world.calculate(team.cycle)
+    url = f"{results_url(team.cycle)}?sortBy=department&sortDir=desc"
+
+    everyone = [item["user"]["id"] for item in client.get(url, headers=admin_headers).json()["items"]]
+    paged = [
+        item["user"]["id"]
+        for page in (1, 2, 3)
+        for item in client.get(f"{url}&pageSize=2&page={page}", headers=admin_headers).json()["items"]
+    ]
+
+    assert paged == everyone
+    assert len(set(everyone)) == 6
+
+
+def test_sorting_combines_with_filters(client, world, admin_headers):
+    team = reviewed_team(world)
+    world.calculate(team.cycle)
+    url = f"{results_url(team.cycle)}?managerId={team.manager.id}&sortBy=name&sortDir=desc"
+
+    names = [item["user"]["name"] for item in client.get(url, headers=admin_headers).json()["items"]]
+
+    assert names == ["Cal Report", "Ben Report", "Ann Report"]
+
+
+@pytest.mark.parametrize("query", ["sortBy=salary", "sortBy=name&sortDir=up", "sortDir=desc&sortBy="])
+def test_unknown_sorting_is_refused(client, world, admin_headers, query):
+    team = reviewed_team(world)
+    world.calculate(team.cycle)
+
+    res = client.get(f"{results_url(team.cycle)}?{query}", headers=admin_headers)
+
+    assert res.status_code == 400
+    assert error_code(res) == "VALIDATION_ERROR"

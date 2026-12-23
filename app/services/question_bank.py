@@ -2,7 +2,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import TypedDict
 
-from sqlalchemy import Select, delete, func, select
+from sqlalchemy import Select, String, cast, delete, func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -20,6 +20,7 @@ from app.models import (
     utcnow,
 )
 from app.services import audit, templates
+from app.sorting import QuestionSort, SortDir, sort_clauses
 
 # Error codes. Message text lives next to the line that raises it.
 CRITERION_NOT_FOUND = "CRITERION_NOT_FOUND"
@@ -355,6 +356,8 @@ def list_questions(
     search: str | None = None,
     page: int = 1,
     page_size: int = 20,
+    sort_by: QuestionSort | None = None,
+    sort_dir: SortDir = SortDir.asc,
 ) -> QuestionPage:
     is_used = select(TemplateQuestion.question_id).where(TemplateQuestion.question_id == Question.id).exists()
 
@@ -372,13 +375,20 @@ def list_questions(
         conditions.append(func.lower(Question.text).contains(search.lower(), autoescape=True))
 
     total = db.scalar(select(func.count()).select_from(Question).where(*conditions)) or 0
-    rows = db.execute(
-        select(Question, is_used)
-        .where(*conditions)
-        .order_by(Question.id)
-        .offset((page - 1) * page_size)
-        .limit(page_size)
-    ).all()
+    query = select(Question, is_used).where(*conditions)
+    if sort_by is None:
+        order = [Question.id]
+    else:
+        if sort_by is QuestionSort.criterion:
+            query = query.join(Criterion, Criterion.id == Question.criterion_id)
+        column = {
+            QuestionSort.text: Question.text,
+            QuestionSort.criterion: Criterion.name,
+            # As text, so it sorts by the name shown, not by the order the values were declared.
+            QuestionSort.kind: cast(Question.kind, String),
+        }[sort_by]
+        order = sort_clauses(column, sort_dir, Question.id)
+    rows = db.execute(query.order_by(*order).offset((page - 1) * page_size).limit(page_size)).all()
     last_used = _last_used_cycles(db, [question.id for question, _ in rows])
     items = [QuestionRow(question, bool(row_used), last_used.get(question.id)) for question, row_used in rows]
     return QuestionPage(items=items, total=total)

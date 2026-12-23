@@ -451,3 +451,39 @@ def test_an_admin_cannot_change_or_decide_their_own_proposal(client, db, world, 
     assert client.get(url, headers=own).status_code == 200
     max_id = by_name(proposals(client, own, team))["Max Manager"]["id"]
     assert client.post(f"/api/reward-proposals/{max_id}/approve", headers=own).status_code == 200
+
+
+@pytest.mark.parametrize(
+    ("sort", "names"),
+    [
+        ("sortBy=name", ["Ann Report", "Max Manager", "Pia Peer"]),
+        ("sortBy=name&sortDir=desc", ["Pia Peer", "Max Manager", "Ann Report"]),
+        ("sortBy=score", ["Ann Report", "Max Manager", "Pia Peer"]),
+        ("sortBy=score&sortDir=desc", ["Pia Peer", "Max Manager", "Ann Report"]),
+        ("sortBy=raise", ["Ann Report", "Pia Peer", "Max Manager"]),
+        ("sortBy=raise&sortDir=desc", ["Max Manager", "Pia Peer", "Ann Report"]),
+        ("sortBy=bonus&sortDir=desc", ["Max Manager", "Pia Peer", "Ann Report"]),
+        # By the status's name: approved, proposed, rejected.
+        ("sortBy=status", ["Max Manager", "Ann Report", "Pia Peer"]),
+        ("sortBy=status&sortDir=desc", ["Pia Peer", "Ann Report", "Max Manager"]),
+        ("sortBy=score&sortDir=desc&pageSize=1&page=2", ["Max Manager"]),
+        ("sortBy=department&status=proposed", ["Ann Report"]),
+    ],
+)
+def test_list_sorting(client, db, world, admin_headers, sort, names):
+    # Ann 4.23 (400 and 3,500), Max 4.6 (1,000 and 10,000), Pia 5.00 (700 and 7,000). See finalize().
+    team = finalize(client, db, world, admin_headers)
+    ids = {name: item["id"] for name, item in by_name(proposals(client, admin_headers, team)).items()}
+    client.post(f"/api/reward-proposals/{ids['Max Manager']}/approve", headers=admin_headers)
+    client.post(f"/api/reward-proposals/{ids['Pia Peer']}/reject", headers=admin_headers)
+
+    assert list(by_name(proposals(client, admin_headers, team, "?" + sort))) == names
+
+
+def test_unknown_proposal_sorting_is_refused(client, db, world, admin_headers):
+    team = finalize(client, db, world, admin_headers)
+
+    res = client.get(f"/api/cycles/{team.cycle.id}/reward-proposals?sortBy=salary", headers=admin_headers)
+
+    assert res.status_code == 400
+    assert error_code(res) == "VALIDATION_ERROR"

@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from decimal import Decimal
 from typing import Protocol
 
-from sqlalchemy import Row, and_, func, select
+from sqlalchemy import Row, String, and_, cast, func, select
 from sqlalchemy.orm import Session
 
 from app.errors import AppError
@@ -26,6 +26,7 @@ from app.models import (
     utcnow,
 )
 from app.services import templates
+from app.sorting import ProposalSort, SortDir, sort_clauses
 
 CYCLE_NOT_FOUND = "CYCLE_NOT_FOUND"
 BAND_NOT_FOUND = "REWARD_BAND_NOT_FOUND"
@@ -345,6 +346,8 @@ def list_proposals(
     department_id: int | None = None,
     page: int = 1,
     page_size: int = 20,
+    sort_by: ProposalSort | None = None,
+    sort_dir: SortDir = SortDir.asc,
 ) -> ProposalPage:
     """RWD-6. The department is the one in the cycle's snapshot."""
     cycle = _cycle(db, cycle_id)
@@ -360,9 +363,20 @@ def list_proposals(
     if department_id is not None:
         query = query.where(CycleParticipant.department_id == department_id)
     total = db.scalar(select(func.count()).select_from(query.subquery())) or 0
-    rows = db.execute(
-        query.order_by(User.name, RewardProposal.id).offset((page - 1) * page_size).limit(page_size)
-    ).all()
+    if sort_by is None:
+        order = [User.name, RewardProposal.id]
+    else:
+        column = {
+            ProposalSort.name: User.name,
+            ProposalSort.department: Department.name,
+            ProposalSort.score: RewardProposal.score,
+            ProposalSort.raise_amount: RewardProposal.raise_amount,
+            ProposalSort.bonus_amount: RewardProposal.bonus_amount,
+            # As text, so it sorts by the name shown, not by the order the values were declared.
+            ProposalSort.status: cast(RewardProposal.status, String),
+        }[sort_by]
+        order = sort_clauses(column, sort_dir, RewardProposal.id)
+    rows = db.execute(query.order_by(*order).offset((page - 1) * page_size).limit(page_size)).all()
     return ProposalPage(items=list(rows), total=total)
 
 
