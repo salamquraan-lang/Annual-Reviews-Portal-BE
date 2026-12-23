@@ -353,9 +353,52 @@ class TestListQuestions:
         assert rows[never]["used"] is False
         assert rows[never]["lastUsedCycle"] is None
 
-    @pytest.mark.parametrize("params", [{"page": 0}, {"pageSize": 101}, {"kind": "scale"}, {"sort": "text"}])
+    @pytest.mark.parametrize(
+        "params",
+        [
+            {"page": 0},
+            {"pageSize": 101},
+            {"kind": "scale"},
+            {"sort": "text"},
+            {"sortBy": "id"},
+            {"sortBy": "text", "sortDir": "down"},
+        ],
+    )
     def test_validates_the_query(self, client, auth, params):
         assert client.get(QUESTIONS, headers=auth, params=params).status_code == 400
+
+    @pytest.mark.parametrize(
+        ("params", "expected"),
+        [
+            ({}, ["c", "a", "b", "d"]),
+            ({"sortBy": "text"}, ["a", "b", "c", "d"]),
+            ({"sortBy": "text", "sortDir": "desc"}, ["d", "c", "b", "a"]),
+            # Criterion names: Communication (a, c), Teamwork (b, d). Equal names keep the oldest first.
+            ({"sortBy": "criterion"}, ["c", "a", "b", "d"]),
+            ({"sortBy": "criterion", "sortDir": "desc"}, ["b", "d", "c", "a"]),
+            # Kind: rating (a, b, c), then text (d).
+            ({"sortBy": "kind", "sortDir": "desc"}, ["d", "c", "a", "b"]),
+            ({"sortBy": "text", "pageSize": 2, "page": 2}, ["c", "d"]),
+            ({"sortBy": "text", "sortDir": "desc", "criterionId": "teamwork"}, ["d", "b"]),
+        ],
+    )
+    def test_sorts_the_list(self, client, auth, bank, params, expected):
+        communication = bank.criterion("Communication")
+        teamwork = bank.criterion("Teamwork")
+        ids = {
+            "c": bank.question(communication, "Clear goals."),
+            "a": bank.question(communication, "Asks good questions."),
+            "b": bank.question(teamwork, "Builds trust."),
+            "d": bank.question(teamwork, "Describes a recent success.", kind="text"),
+        }
+        if params.get("criterionId") == "teamwork":
+            params = {**params, "criterionId": teamwork}
+        names = {question_id: name for name, question_id in ids.items()}
+
+        res = client.get(QUESTIONS, headers=auth, params=params)
+
+        assert res.status_code == 200, res.text
+        assert [names[item["id"]] for item in res.json()["items"]] == expected
 
 
 class TestViewQuestion:
