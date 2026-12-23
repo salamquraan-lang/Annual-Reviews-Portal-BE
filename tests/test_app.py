@@ -10,7 +10,7 @@ from app.security import (
     random_token,
     verify_password,
 )
-from tests.conftest import PASSWORD, PASSWORD_HASH, login
+from tests.conftest import PASSWORD, PASSWORD_HASH, bearer, login
 
 
 class TestSecurityHelpers:
@@ -50,8 +50,9 @@ class TestApp:
     def test_health_check(self, client):
         assert client.get("/api/health").json() == {"status": "ok"}
 
-    def test_unknown_routes_use_the_standard_error_shape(self, client):
-        res = client.get("/api/does-not-exist")
+    def test_unknown_routes_use_the_standard_error_shape(self, client, make_user):
+        # Without a token the auth middleware answers 401 first (tests/test_auth_middleware.py).
+        res = client.get("/api/does-not-exist", headers=bearer(make_user()))
 
         assert res.status_code == 404
         assert res.json() == {"error": {"code": "NOT_FOUND", "message": "Not found."}}
@@ -81,13 +82,15 @@ class TestApp:
 
 
 class TestDocs:
-    def test_docs_are_off_in_production(self, monkeypatch):
+    def test_docs_are_off_in_production(self, monkeypatch, make_user):
+        headers = bearer(make_user())
         monkeypatch.setenv("NODE_ENV", "production")
         get_settings.cache_clear()
         try:
             with TestClient(create_app()) as prod:
-                assert prod.get("/api/docs").status_code == 404
-                assert prod.get("/api/docs/openapi.json").status_code == 404
+                # Signed in, so the auth middleware lets the request reach the router.
+                assert prod.get("/api/docs", headers=headers).status_code == 404
+                assert prod.get("/api/docs/openapi.json", headers=headers).status_code == 404
         finally:
             monkeypatch.undo()
             get_settings.cache_clear()
