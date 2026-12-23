@@ -9,7 +9,7 @@ import secrets
 import string
 from dataclasses import dataclass
 
-from sqlalchemy import delete, func, or_, select
+from sqlalchemy import String, cast, delete, func, or_, select
 from sqlalchemy.exc import IntegrityError, OperationalError
 from sqlalchemy.orm import Session
 
@@ -18,6 +18,7 @@ from app.models import AuditAction, AuditTable, Department, RefreshToken, Role, 
 from app.schemas import _check_name, _normalize_email
 from app.security import hash_password
 from app.services import audit
+from app.sorting import SortDir, UserSort, sort_clauses
 
 # Error codes. Message text lives next to the line that raises it.
 NOT_FOUND = "USER_NOT_FOUND"
@@ -250,8 +251,10 @@ def list_users(
     manager_id: int | None = None,
     page: int = 1,
     page_size: int = 20,
+    sort_by: UserSort | None = None,
+    sort_dir: SortDir = SortDir.asc,
 ) -> UserPage:
-    """USR-2. Sorted by name, then id."""
+    """USR-2. Sorted by name, then id, unless sort_by says otherwise."""
     conditions = []
     if search and search.strip():
         text = search.strip()
@@ -266,9 +269,23 @@ def list_users(
         conditions.append(User.manager_id == manager_id)
 
     total = db.scalar(select(func.count()).select_from(User).where(*conditions)) or 0
-    items = db.scalars(
-        select(User).where(*conditions).order_by(User.name, User.id).offset((page - 1) * page_size).limit(page_size)
-    ).all()
+    query = select(User).where(*conditions)
+    if sort_by is None:
+        order = [User.name, User.id]
+    else:
+        if sort_by is UserSort.department:
+            # Users without a department come last (sort_clauses).
+            query = query.outerjoin(Department, Department.id == User.department_id)
+        column = {
+            UserSort.name: User.name,
+            UserSort.email: User.email,
+            # As text, so it sorts by the name shown, not by the order the values were declared.
+            UserSort.role: cast(User.role, String),
+            UserSort.department: Department.name,
+            UserSort.is_active: User.is_active,
+        }[sort_by]
+        order = sort_clauses(column, sort_dir, User.id)
+    items = db.scalars(query.order_by(*order).offset((page - 1) * page_size).limit(page_size)).all()
     return UserPage(items=list(items), total=total)
 
 

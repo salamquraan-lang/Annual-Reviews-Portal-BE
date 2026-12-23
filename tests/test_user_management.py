@@ -106,7 +106,48 @@ class TestListAndView:
         body = client.get(url, headers=org.admin).json()
         assert [u["name"] for u in body["items"]] == names
 
-    @pytest.mark.parametrize("query", ["?role=boss", "?pageSize=101", "?page=0", "?departmentId=0", "?colour=red"])
+    @pytest.mark.parametrize(
+        ("query", "names"),
+        [
+            ("?sortBy=name&sortDir=desc", ["Sam Super", "Max Manager", "Ben Fox", "Ann Lee", "Ada Admin"]),
+            ("?sortBy=email&sortDir=desc", ["Sam Super", "Max Manager", "Ben Fox", "Ann Lee", "Ada Admin"]),
+            # By the role's name; equal values keep the order they were added in (Ann before Ben).
+            ("?sortBy=role&sortDir=desc", ["Sam Super", "Max Manager", "Ann Lee", "Ben Fox", "Ada Admin"]),
+            ("?sortBy=department", ["Sam Super", "Ada Admin", "Max Manager", "Ann Lee", "Ben Fox"]),
+            ("?sortBy=department&sortDir=desc", ["Ben Fox", "Sam Super", "Ada Admin", "Max Manager", "Ann Lee"]),
+            # Ann is deactivated below: inactive (false) sorts first.
+            ("?sortBy=isActive", ["Ann Lee", "Sam Super", "Ada Admin", "Max Manager", "Ben Fox"]),
+            ("?sortBy=isActive&sortDir=desc", ["Sam Super", "Ada Admin", "Max Manager", "Ben Fox", "Ann Lee"]),
+            ("?sortBy=department&sortDir=desc&pageSize=2&page=2", ["Ada Admin", "Max Manager"]),
+            ("?sortBy=email&managerId={max}&sortDir=desc", ["Ben Fox", "Ann Lee"]),
+        ],
+    )
+    def test_sorting(self, client, db, org, query, names):
+        org.ann.is_active = False
+        db.commit()
+        url = "/api/users" + query.format(max=org.max.id)
+        res = client.get(url, headers=org.admin)
+        assert res.status_code == 200, res.text
+        assert [u["name"] for u in res.json()["items"]] == names
+
+    def test_users_without_a_department_sort_last(self, client, db, org, make_user):
+        make_user(name="Abe Nowhere", email="abe@example.test", department_id=None)
+        for direction in ("asc", "desc"):
+            body = client.get(f"/api/users?sortBy=department&sortDir={direction}", headers=org.admin).json()
+            assert body["items"][-1]["name"] == "Abe Nowhere"
+
+    @pytest.mark.parametrize(
+        "query",
+        [
+            "?role=boss",
+            "?pageSize=101",
+            "?page=0",
+            "?departmentId=0",
+            "?colour=red",
+            "?sortBy=password",
+            "?sortBy=name&sortDir=sideways",
+        ],
+    )
     def test_invalid_filters(self, client, org, query):
         res = client.get("/api/users" + query, headers=org.admin)
         assert res.status_code == 400

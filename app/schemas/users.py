@@ -6,6 +6,7 @@ from pydantic import AfterValidator, BaseModel, ConfigDict, Field, StrictInt, mo
 
 from app.models import Role
 from app.schemas import Email, NamedRef, _check_name
+from app.sorting import SortDir, UserSort
 
 MAX_ID = 2_147_483_647
 Id = Annotated[StrictInt, Field(ge=1, le=MAX_ID)]
@@ -28,6 +29,9 @@ class UserListQuery(BaseModel):
     manager_id: QueryId | None = Field(default=None, alias="managerId")
     page: int = Field(default=1, ge=1, le=1_000_000)
     page_size: int = Field(default=20, ge=1, le=100, alias="pageSize")
+    # Without sortBy the list keeps its usual order (by name).
+    sort_by: UserSort | None = Field(default=None, alias="sortBy")
+    sort_dir: SortDir = Field(default=SortDir.asc, alias="sortDir")
 
 
 class UserListItem(BaseModel):
