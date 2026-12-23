@@ -7,6 +7,7 @@ from app.models import ReviewType, ScoreGroup
 from app.schemas.departments import UtcDateTime
 from app.schemas.participants import DepartmentRef, QueryId, UserRef
 from app.schemas.question_bank import CriterionRef, CycleRef, clean_text, is_blank
+from app.sorting import ResultSort, SortDir
 
 CENT = Decimal("0.01")
 
@@ -126,6 +127,9 @@ class ResultListQuery(BaseModel):
     has_result: bool | None = Field(default=None, alias="hasResult")
     page: int = Field(default=1, ge=1, le=1_000_000)
     page_size: int = Field(default=20, ge=1, le=100, alias="pageSize")
+    # Without sortBy the list keeps its usual order (by name).
+    sort_by: ResultSort | None = Field(default=None, alias="sortBy")
+    sort_dir: SortDir = Field(default=SortDir.asc, alias="sortDir")
 
 
 class ResultListItem(BaseModel):

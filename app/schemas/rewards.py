@@ -4,6 +4,7 @@ from app.models import ProposalStatus
 from app.schemas.departments import UtcDateTime
 from app.schemas.participants import DepartmentRef, QueryId, UserRef
 from app.schemas.scoring import BonusIn, Number, RaiseIn, Reason, ScoreIn
+from app.sorting import ProposalSort, SortDir
 
 # ------------------------------------------------------------------- bands
 
@@ -111,6 +112,9 @@ class ProposalListQuery(BaseModel):
     department_id: QueryId | None = Field(default=None, alias="departmentId")
     page: int = Field(default=1, ge=1, le=1_000_000)
     page_size: int = Field(default=20, ge=1, le=100, alias="pageSize")
+    # Without sortBy the list keeps its usual order (by name).
+    sort_by: ProposalSort | None = Field(default=None, alias="sortBy")
+    sort_dir: SortDir = Field(default=SortDir.asc, alias="sortDir")
 
 
 class ProposalOut(BaseModel):

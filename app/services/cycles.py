@@ -18,7 +18,7 @@ from app.models import (
     CycleStatus,
     CycleType,
 )
-from app.services import audit, question_bank, snapshot, templates
+from app.services import audit, question_bank, rewards, scoring, snapshot, templates
 
 # Error codes. Message text lives next to the line that raises it.
 NOT_FOUND = "CYCLE_NOT_FOUND"
@@ -535,21 +535,23 @@ def finalize_cycle(db: Session, actor_id: int, cycle_id: int) -> FinalizeResult:
 
 # ------------------------------------------------------------------ hooks
 # Steps that belong to other clusters. Each one runs inside the caller's transaction, before its
-# commit, and must never commit. Each stays a stub until its cluster exists. The list of all
-# hooks is at the end of the file.
+# commit, and must never commit. Each one calls the service of the cluster it belongs to.
 
 
 def _create_default_templates(db: Session, cycle: Cycle) -> None:
     # T9: the cycle's four empty templates (self, manager, peer, upward).
-    # TODO(S8): the default score weights. Needs cluster 9.
     templates.create_default_templates(db, cycle)
+    # S8: the default score weights.
+    scoring.create_default_weights(db, cycle)
 
 
 def _copy_contents(db: Session, actor_id: int, source: Cycle, cycle: Cycle) -> None:
     # CYC-2, T9: the source's four templates with their questions, order and weights.
     templates.copy_cycle_templates(db, actor_id, source, cycle)
-    # TODO(CYC-2, S8): copy the source's reward rules and score weights as well.
-    # Participants are not copied. Needs clusters 9 and 10.
+    # CYC-2, S8: the source's score weights and reward bands.
+    scoring.copy_weights(db, source, cycle)
+    rewards.copy_bands(db, source, cycle)
+    # Participants are not copied.
 
 
 def _delete_templates(db: Session, cycle: Cycle) -> None:
@@ -559,8 +561,10 @@ def _delete_templates(db: Session, cycle: Cycle) -> None:
 
 def _template_problems(db: Session, cycle: Cycle) -> list[Problem]:
     # C3, T6: a template is missing, has no question, or has no rating question.
-    # TODO(R7): the weights of a group must add up to 100. Needs cluster 9.
-    return [Problem(problem.code, problem.message) for problem in templates.readiness_problems(db, cycle)]
+    problems = [Problem(problem.code, problem.message) for problem in templates.readiness_problems(db, cycle)]
+    # R7: the weights of a group add up to 100, and the upward weight is 0 for people without reports.
+    problems.extend(Problem(code, message) for code, message in scoring.weight_problems(db, cycle))
+    return problems
 
 
 def _take_snapshot_and_assign(db: Session, cycle: Cycle) -> None:
@@ -579,30 +583,27 @@ def _archive_unused_questions(db: Session, actor_id: int, cycle: Cycle) -> list[
 
 
 def _calculate_scores(db: Session, cycle: Cycle) -> None:
-    # TODO(SCR-3, S6): calculate and store every participant's scores. Needs cluster 9.
-    return None
+    # SCR-3, S6: calculate and store every participant's result. Each close starts again.
+    scoring.calculate_results(db, cycle)
 
 
 def _discard_results(db: Session, cycle: Cycle) -> None:
-    # TODO(C8): delete the cycle's calculated results, including any HR adjustment.
-    # Needs cluster 9.
-    return None
+    # C8: delete the cycle's calculated results, including any HR adjustment.
+    scoring.discard_results(db, cycle)
 
 
 def _reward_band_problems(db: Session, cycle: Cycle) -> list[Problem]:
-    # TODO(RW2): return a Problem for each gap or overlap in the cycle's reward bands over
-    # 1.00 to 5.00. Needs cluster 10.
-    return []
+    # RW2: a Problem for each gap or overlap in the cycle's reward bands over 1.00 to 5.00.
+    return [Problem(problem.code, problem.message) for problem in rewards.band_problems(db, cycle)]
 
 
 def _create_reward_proposals(db: Session, cycle: Cycle) -> list[FinalizeWarning]:
-    # TODO(RW4, S13): create one reward proposal for every participant who has a result, and
-    # return a warning for each participant who has none. Needs clusters 9 and 10.
-    return []
+    # RW4, S13: one reward proposal for every participant who has a result, and a warning for each
+    # participant who has none.
+    return [
+        FinalizeWarning(code=rewards.NO_RESULT, user_id=person.user_id, message=f"{person.name} has no result.")
+        for person in rewards.create_proposals(db, cycle)
+    ]
 
 
-# Hooks that are still stubs, and the cluster each one waits for:
-#   _calculate_scores           SCR-3, S6      cluster 9
-#   _discard_results            C8             cluster 9
-#   _reward_band_problems       RW2            cluster 10
-#   _create_reward_proposals    RW4, S13       clusters 9 and 10
+# Every hook calls the service of its cluster: templates, snapshot, question_bank, scoring, rewards.

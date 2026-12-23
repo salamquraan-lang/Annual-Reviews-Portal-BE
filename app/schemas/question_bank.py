@@ -13,6 +13,7 @@ from pydantic import (
 
 from app.models import CycleStatus, QuestionKind, ReviewType
 from app.schemas.departments import UtcDateTime
+from app.sorting import QuestionSort, SortDir
 
 
 def clean_text(value: str, *, keep: str = "") -> str:
@@ -158,6 +159,9 @@ class QuestionListQuery(BaseModel):
     # The upper limit keeps the row offset inside what MySQL accepts.
     page: int = Field(default=1, ge=1, le=1_000_000)
     page_size: int = Field(default=20, ge=1, le=100, alias="pageSize")
+    # Without sortBy the list keeps its usual order (oldest question first).
+    sort_by: QuestionSort | None = Field(default=None, alias="sortBy")
+    sort_dir: SortDir = Field(default=SortDir.asc, alias="sortDir")
 
 
 # --------------------------------------------------------------- responses

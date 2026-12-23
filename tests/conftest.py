@@ -50,6 +50,7 @@ os.environ.update(
 import re
 from collections.abc import Iterator
 from datetime import date, datetime
+from decimal import Decimal
 from pathlib import Path
 
 import bcrypt
@@ -70,6 +71,7 @@ from app.models import (
     Department,
     Question,
     QuestionKind,
+    RewardRule,
     Role,
     TemplateQuestion,
     User,
@@ -271,6 +273,31 @@ def make_cycle(db: Session):
         return cycle
 
     return factory
+
+
+@pytest.fixture
+def give_reward_bands(db: Session):
+    """Give a cycle one reward band that covers 1.00 to 5.00, so that it can be finalized.
+
+    Finalizing refuses a cycle whose bands leave a gap or overlap (RW2), and a cycle without bands
+    has a gap. A test that finalizes a cycle calls this first.
+    """
+
+    def apply(cycle: Cycle) -> None:
+        db.add(
+            RewardRule(
+                cycle_id=cycle.id,
+                min_score=Decimal("1.00"),
+                max_score=Decimal("5.00"),
+                manager_raise_amount=0,
+                manager_bonus_amount=0,
+                employee_raise_amount=0,
+                employee_bonus_amount=0,
+            )
+        )
+        db.commit()
+
+    return apply
 
 
 def error_code(response) -> str:

@@ -4,6 +4,7 @@ from collections.abc import Awaitable, Callable
 from fastapi import FastAPI, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 
+from app.auth_middleware import auth_middleware
 from app.config import get_settings
 from app.errors import register_error_handlers
 from app.mailer import Mailer, create_mailer
@@ -42,6 +43,8 @@ def create_app(mailer: Mailer | None = None) -> FastAPI:
     app.state.mailer = mailer or create_mailer()
 
     register_error_handlers(app)
+    # Added first, so it runs inside the rate limit and the security headers.
+    app.middleware("http")(auth_middleware)
     app.middleware("http")(rate_limit_middleware)
     app.middleware("http")(security_headers)
     app.add_middleware(

@@ -23,13 +23,19 @@ def get_mailer(request: Request) -> Mailer:
 Credentials = Annotated[HTTPAuthorizationCredentials | None, Depends(_bearer)]
 
 
-def optional_auth(db: DbSession, credentials: Credentials) -> User | None:
+def optional_auth(request: Request, db: DbSession, credentials: Credentials) -> User | None:
+    # The auth middleware has already read the token (app/auth_middleware.py). An app
+    # without the middleware, such as a test app, falls back to reading it here.
+    if hasattr(request.state, "token_user_id"):
+        user_id = request.state.token_user_id
+    else:
+        payload = decode_access_token(credentials.credentials) if credentials else None
+        user_id = int(payload["sub"]) if payload else None
+    if user_id is None:
+        return None
     # The user is read from the database on every request, so deactivation
     # and role changes apply immediately instead of when the token expires.
-    payload = decode_access_token(credentials.credentials) if credentials else None
-    if payload is None:
-        return None
-    user = db.get(User, int(payload["sub"]))
+    user = db.get(User, user_id)
     return user if user is not None and user.is_active else None
 
 
